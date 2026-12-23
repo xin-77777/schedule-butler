@@ -1,0 +1,87 @@
+{
+  "appVersion": "1.2.0",
+  "exportDate": "2026-12-23",
+  "storeName": "Olive Young (2026 AWARDS)",
+  "totalAmountTWD": 3078,
+  "totalAmountUSD": 94.32,
+  "items": [
+    {
+      "id": "oy-2026-01",
+      "name": "Torriden Dive In 低分子玻尿酸精華液組合",
+      "category": "精華液",
+      "stock": 1,
+      "lowStockThreshold": 0,
+      "paoMonths": 12,
+      "status": "unopened",
+      "purchaseDate": "2026-12-23",
+      "priceTWD": 632,
+      "priceUSD": 19.38,
+      "notes": "50ml (+補充包50ml*2 + 精華20ml*2 + 乳霜20ml)"
+    },
+    {
+      "id": "oy-2026-02",
+      "name": "ILLIYOON 神經醯胺 ATO 保濕乳液 600ml",
+      "category": "乳液",
+      "stock": 1,
+      "lowStockThreshold": 0,
+      "paoMonths": 12,
+      "status": "unopened",
+      "purchaseDate": "2026-12-23",
+      "priceTWD": 458,
+      "priceUSD": 14.03,
+      "notes": "600ml 大容量"
+    },
+    {
+      "id": "oy-2026-03",
+      "name": "Anua PDRN 玻尿酸保濕膠囊噴霧 100ml 雙入組",
+      "category": "化妝水棉片",
+      "stock": 2,
+      "lowStockThreshold": 1,
+      "paoMonths": 12,
+      "status": "unopened",
+      "purchaseDate": "2026-12-23",
+      "priceTWD": 778,
+      "priceUSD": 23.84,
+      "notes": "100ml x 2 瓶"
+    },
+    {
+      "id": "oy-2026-04",
+      "name": "SKIN1004 積雪草水感防曬精華 50ml 雙入組",
+      "category": "其他",
+      "stock": 2,
+      "lowStockThreshold": 1,
+      "paoMonths": 12,
+      "status": "unopened",
+      "purchaseDate": "2026-12-23",
+      "priceTWD": 532,
+      "priceUSD": 16.29,
+      "notes": "50ml*2 (+15ml + 積雪草安瓶20ml)"
+    },
+    {
+      "id": "oy-2026-05",
+      "name": "ZEROID 潔顏慕斯 240ml 補充組",
+      "category": "清潔",
+      "stock": 1,
+      "lowStockThreshold": 0,
+      "paoMonths": 12,
+      "status": "unopened",
+      "purchaseDate": "2026-12-23",
+      "priceTWD": 564,
+      "priceUSD": 17.30,
+      "notes": "240ml Refill Set"
+    },
+    {
+      "id": "oy-2026-06",
+      "name": "CARE PLUS 痘痘貼超值組 (148貼)",
+      "category": "日用品",
+      "stock": 1,
+      "lowStockThreshold": 0,
+      "paoMonths": 12,
+      "status": "unopened",
+      "purchaseDate": "2026-12-23",
+      "priceTWD": 114,
+      "priceUSD": 3.48,
+      "notes": "102p + 24p + 淡疤貼22p"
+    }
+  ]
+}
