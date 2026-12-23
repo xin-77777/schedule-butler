@@ -3,7 +3,7 @@
  * 負責分頁路由、Header/Bottom Tab Bar 狀態同步、離線偵測與 Service Worker 註冊（./ 相對路徑）
  */
 
-import { store, APP_VERSION } from './store.js';
+import { store, APP_VERSION, FONT_SCALE_OPTIONS } from './store.js';
 import { diffDays } from './date-utils.js';
 import { ICONS } from './ui/icons.js';
 import { showToast } from './ui/modal.js';
@@ -39,6 +39,18 @@ function initStaticIcons() {
     if (ICONS[key]) el.innerHTML = ICONS[key];
   });
   updateThemeButtonIcon();
+  updateFontButtonLabel();
+}
+
+function updateFontButtonLabel() {
+  const btn = document.getElementById('btn-font-toggle');
+  if (!btn) return;
+  const current = store.getFontScale();
+  const opt = FONT_SCALE_OPTIONS.find((o) => o.key === current) || FONT_SCALE_OPTIONS[0];
+  btn.textContent = opt.shortLabel;
+  btn.classList.toggle('is-enlarged', current !== 'normal');
+  btn.setAttribute('aria-label', `目前字體：${opt.label}（${opt.percent}），點擊切換`);
+  btn.setAttribute('title', `字體大小：${opt.label}（${opt.percent}）`);
 }
 
 function updateThemeButtonIcon() {
@@ -100,6 +112,7 @@ function renderCurrentView() {
   if (!main) return;
 
   updateThemeButtonIcon();
+  updateFontButtonLabel();
   updateDashboardAlertDot();
 
   switch (currentTab) {
@@ -147,10 +160,17 @@ function registerServiceWorker() {
 }
 
 function bootstrap() {
-  // Sync theme
+  // Sync theme & font scale
   store.setTheme(store.getTheme());
+  store.setFontScale(store.getFontScale());
   initStaticIcons();
   updateOfflineIndicator();
+
+  // Header font scale toggle (cycles 標準 -> 偏大 -> 特大)
+  document.getElementById('btn-font-toggle')?.addEventListener('click', () => {
+    const next = store.cycleFontScale();
+    showToast(`字體大小已切換為：${next.label}（${next.percent}）`);
+  });
 
   // Header theme toggle
   document.getElementById('btn-theme-toggle')?.addEventListener('click', () => {

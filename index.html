@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description" content="日程管家 v1.2.0 — 繁體中文離線優先個人定期行事曆、日用品與保養品 PAO 效期管理 PWA，支援發票記帳與 AI 視覺辨識。" />
-  <meta name="theme-color" content="#7A9A84" id="meta-theme-color" />
+  <meta name="theme-color" content="#D4763B" id="meta-theme-color" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="日程管家" />
@@ -13,14 +13,18 @@
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <script>
-    // Apply saved theme immediately to prevent white flash
+    // Apply saved theme & font scale immediately to prevent layout/color flash
     (function () {
       try {
         var theme = localStorage.getItem('schedule_butler_theme');
         if (theme === 'dark') {
           document.documentElement.setAttribute('data-theme', 'dark');
           var meta = document.getElementById('meta-theme-color');
-          if (meta) meta.setAttribute('content', '#171C19');
+          if (meta) meta.setAttribute('content', '#1D1510');
+        }
+        var scale = localStorage.getItem('schedule_butler_font_scale');
+        if (scale === 'large' || scale === 'xlarge') {
+          document.documentElement.setAttribute('data-font-scale', scale);
         }
       } catch (e) {}
     })();
@@ -44,6 +48,13 @@
         </div>
         <div class="header-actions">
           <span id="offline-pill" class="offline-pill hidden" aria-live="polite">離線模式</span>
+          <button
+            type="button"
+            id="btn-font-toggle"
+            class="icon-btn font-toggle-btn"
+            aria-label="切換字體大小"
+            title="切換字體大小（標準／偏大／特大）"
+          >A+</button>
           <button
             type="button"
             id="btn-theme-toggle"

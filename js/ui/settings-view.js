@@ -8,7 +8,7 @@
  * - 「檢查並更新介面（清除快取）」：僅清 Service Worker 快取並重載，完整保留 localStorage 個人資料
  */
 
-import { store, APP_VERSION } from '../store.js';
+import { store, APP_VERSION, FONT_SCALE_OPTIONS } from '../store.js';
 import { testGeminiConnection } from '../gemini-api.js';
 import { todayStr, formatCurrency } from '../date-utils.js';
 import { escapeHtml } from '../image-utils.js';
@@ -18,6 +18,7 @@ import { startBatchImageFill, isBatchImageFillRunning } from './batch-image-fill
 
 export function renderSettingsView(container) {
   const isDark = store.getTheme() === 'dark';
+  const fontScale = store.getFontScale();
   const apiKey = store.getApiKey();
   const usage = store.getStorageUsage();
   const state = store.getState();
@@ -30,17 +31,17 @@ export function renderSettingsView(container) {
       <section class="card">
         <div class="setting-row">
           <div class="setting-info">
-            <h2 style="font-size:1.02rem;font-weight:800;display:flex;align-items:center;gap:8px;">
+            <h2 style="font-size:1.02rem;font-weight:800;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               日程管家
               <span class="badge badge-sage" id="app-version-badge">v${APP_VERSION}</span>
             </h2>
             <p>繁體中文離線優先 PWA・資料僅儲存在本機瀏覽器</p>
           </div>
-          <img src="./icons/icon.svg" alt="日程管家圖示" width="44" height="44" style="border-radius:12px;" />
+          <img src="./icons/icon.svg" alt="日程管家圖示" width="44" height="44" style="border-radius:12px;flex-shrink:0;" />
         </div>
 
         <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border-subtle);">
-          <div style="display:flex;justify-content:space-between;font-size:0.78rem;color:var(--text-secondary);margin-bottom:6px;">
+          <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:0.78rem;color:var(--text-secondary);margin-bottom:6px;">
             <span>本機儲存空間（localStorage）</span>
             <strong>${usage.kb} KB / ${usage.limitKB} KB（${usage.pct}%）</strong>
           </div>
@@ -55,17 +56,40 @@ export function renderSettingsView(container) {
         </div>
       </section>
 
-      <!-- Appearance -->
-      <section class="card">
+      <!-- Appearance & Font Size -->
+      <section class="card" style="display:flex;flex-direction:column;gap:14px;">
         <div class="setting-row">
           <div class="setting-info">
             <h3>深色模式</h3>
-            <p>柔和深鼠尾草夜間配色，保護眼睛不刺眼</p>
+            <p>柔和暖焙深橘夜間配色，保護眼睛不刺眼</p>
           </div>
           <label class="switch" aria-label="切換深色模式">
             <input type="checkbox" id="settings-dark-toggle" ${isDark ? 'checked' : ''} />
             <span class="switch-slider"></span>
           </label>
+        </div>
+
+        <div style="padding-top:12px;border-top:1px solid var(--border-subtle);">
+          <div class="setting-info" style="margin-bottom:9px;">
+            <h3>字體大小</h3>
+            <p>放大閱讀字級並自動保持行動端排版整齊，不重疊、不破版</p>
+          </div>
+          <div class="font-scale-group" role="radiogroup" aria-label="字體大小選擇" id="settings-font-scale-group">
+            ${FONT_SCALE_OPTIONS.map(
+              (opt) => `
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked="${fontScale === opt.key ? 'true' : 'false'}"
+                  class="font-scale-btn ${fontScale === opt.key ? 'active' : ''}"
+                  data-set-font-scale="${opt.key}"
+                >
+                  <span class="font-scale-sample" data-sample="${opt.key}">${opt.shortLabel}</span>
+                  <span>${opt.label}（${opt.percent}）</span>
+                </button>
+              `
+            ).join('')}
+          </div>
         </div>
       </section>
 
@@ -189,6 +213,18 @@ export function renderSettingsView(container) {
   container.querySelector('#settings-dark-toggle')?.addEventListener('change', (e) => {
     store.setTheme(e.target.checked ? 'dark' : 'light');
     showToast(e.target.checked ? '已切換為深色模式' : '已切換為淺色模式');
+  });
+
+  // Font scale selector (標準 / 偏大 / 特大)
+  container.querySelectorAll('[data-set-font-scale]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.setFontScale;
+      store.setFontScale(key);
+      const opt = FONT_SCALE_OPTIONS.find((o) => o.key === key);
+      if (opt) {
+        showToast(`字體大小已切換為：${opt.label}（${opt.percent}）`);
+      }
+    });
   });
 
   // Toggle API key visibility

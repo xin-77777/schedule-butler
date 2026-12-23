@@ -1,55 +1,55 @@
 /* ==========================================================================
-   日程管家 v1.2.0 — Design Tokens (Morandi Sage Green & Warm Cream)
+   日程管家 v1.2.0 — Design Tokens (Warm Apricot Orange Palette & Font Scales)
    ========================================================================== */
 
 :root {
-  /* Core Palette - Light Mode */
-  --bg-canvas: #F5F2EB;
-  --bg-surface: #FFFFFF;
-  --bg-surface-alt: #EFECE3;
-  --bg-surface-glass: rgba(255, 255, 255, 0.88);
-  --bg-sage-soft: #E7F0E9;
-  --bg-sage-tint: #F1F6F2;
+  /* Core Palette - Warm Orange Light Mode */
+  --bg-canvas: #FCEEE0;
+  --bg-surface: #FFFBF6;
+  --bg-surface-alt: #F6DFC9;
+  --bg-surface-glass: rgba(255, 248, 240, 0.90);
+  --bg-sage-soft: #FBE2C8;
+  --bg-sage-tint: #FDF1E4;
 
-  --sage-primary: #6C8E78;
-  --sage-primary-hover: #5A7B66;
-  --sage-primary-active: #4C6A57;
-  --sage-deep: #3E5948;
-  --sage-light: #A5C0AE;
+  --sage-primary: #D4763B;
+  --sage-primary-hover: #BF642B;
+  --sage-primary-active: #A65320;
+  --sage-deep: #8A4319;
+  --sage-light: #E8A679;
 
   /* Text Hierarchy */
-  --text-primary: #29322C;
-  --text-secondary: #5C6961;
-  --text-muted: #88958D;
+  --text-primary: #33241B;
+  --text-secondary: #6C5343;
+  --text-muted: #987C6A;
   --text-on-primary: #FFFFFF;
 
   /* Borders & Dividers */
-  --border-subtle: rgba(62, 89, 72, 0.10);
-  --border-strong: rgba(62, 89, 72, 0.22);
+  --border-subtle: rgba(138, 67, 25, 0.12);
+  --border-strong: rgba(138, 67, 25, 0.24);
 
-  /* Status Colors (Morandi muted tones) */
-  --danger: #C8645B;
-  --danger-bg: #FBEDEC;
-  --danger-text: #9C3E36;
+  /* Status Colors (Warm harmonious tones) */
+  --danger: #C95248;
+  --danger-bg: #FDEAE8;
+  --danger-text: #9C2F26;
 
-  --warning: #C79242;
-  --warning-bg: #FBF4E5;
-  --warning-text: #8C601D;
+  --warning: #C98A2E;
+  --warning-bg: #FDF1DB;
+  --warning-text: #8A5812;
 
-  --info: #68889B;
-  --info-bg: #EBF2F6;
-  --info-text: #3C5B6E;
+  --info: #4F7D96;
+  --info-bg: #E7F2F7;
+  --info-text: #2F566C;
 
-  --success: #5F8A6D;
-  --success-bg: #E8F2EB;
-  --success-text: #355D42;
+  --success: #4F8460;
+  --success-bg: #E6F3EA;
+  --success-text: #2E5A3C;
 
   /* Shadows */
-  --shadow-xs: 0 1px 2px rgba(41, 50, 44, 0.04);
-  --shadow-sm: 0 3px 10px rgba(41, 50, 44, 0.05), 0 1px 2px rgba(41, 50, 44, 0.03);
-  --shadow-md: 0 8px 24px rgba(41, 50, 44, 0.08), 0 2px 6px rgba(41, 50, 44, 0.04);
-  --shadow-lg: 0 18px 40px rgba(26, 34, 29, 0.16);
-  --shadow-nav: 0 -4px 20px rgba(41, 50, 44, 0.06);
+  --shadow-xs: 0 1px 2px rgba(96, 51, 22, 0.05);
+  --shadow-sm: 0 3px 10px rgba(96, 51, 22, 0.06), 0 1px 2px rgba(96, 51, 22, 0.03);
+  --shadow-md: 0 8px 24px rgba(96, 51, 22, 0.09), 0 2px 6px rgba(96, 51, 22, 0.04);
+  --shadow-lg: 0 18px 40px rgba(51, 30, 16, 0.18);
+  --shadow-nav: 0 -4px 20px rgba(96, 51, 22, 0.07);
 
   /* Radii */
   --radius-xs: 8px;
@@ -77,49 +77,62 @@
 }
 
 /* ==========================================================================
-   Dark Mode Theme
+   Dark Mode Theme (Warm Roasted Amber-Brown)
    ========================================================================== */
 [data-theme="dark"] {
-  --bg-canvas: #161B18;
-  --bg-surface: #202723;
-  --bg-surface-alt: #29322D;
-  --bg-surface-glass: rgba(32, 39, 35, 0.90);
-  --bg-sage-soft: #26362C;
-  --bg-sage-tint: #1E2922;
+  --bg-canvas: #1D1510;
+  --bg-surface: #281E18;
+  --bg-surface-alt: #34271F;
+  --bg-surface-glass: rgba(38, 28, 22, 0.92);
+  --bg-sage-soft: #402C1E;
+  --bg-sage-tint: #302219;
 
-  --sage-primary: #8AB198;
-  --sage-primary-hover: #9CC0A9;
-  --sage-primary-active: #789F86;
-  --sage-deep: #C0DAC8;
-  --sage-light: #5A7B66;
+  --sage-primary: #E59258;
+  --sage-primary-hover: #EEA674;
+  --sage-primary-active: #D27E43;
+  --sage-deep: #F6C39C;
+  --sage-light: #9E633A;
 
-  --text-primary: #EDF1EE;
-  --text-secondary: #B1BFB6;
-  --text-muted: #7F9086;
-  --text-on-primary: #141B17;
+  --text-primary: #F6ECE4;
+  --text-secondary: #CCB8AA;
+  --text-muted: #998172;
+  --text-on-primary: #22140B;
 
-  --border-subtle: rgba(192, 218, 200, 0.10);
-  --border-strong: rgba(192, 218, 200, 0.22);
+  --border-subtle: rgba(246, 195, 156, 0.12);
+  --border-strong: rgba(246, 195, 156, 0.24);
 
-  --danger: #E08278;
-  --danger-bg: rgba(200, 100, 91, 0.18);
-  --danger-text: #F4ABA4;
+  --danger: #E67E73;
+  --danger-bg: rgba(201, 82, 72, 0.20);
+  --danger-text: #F6ACA4;
 
-  --warning: #E0B264;
-  --warning-bg: rgba(199, 146, 66, 0.18);
-  --warning-text: #F2CD8E;
+  --warning: #E6B35F;
+  --warning-bg: rgba(201, 138, 46, 0.20);
+  --warning-text: #F5CE8A;
 
-  --info: #8BB1C7;
-  --info-bg: rgba(104, 136, 155, 0.20);
-  --info-text: #B8D5E6;
+  --info: #85B5CE;
+  --info-bg: rgba(79, 125, 150, 0.22);
+  --info-text: #B9D9EA;
 
-  --success: #82B392;
-  --success-bg: rgba(95, 138, 109, 0.20);
-  --success-text: #B0D8BC;
+  --success: #7BB68E;
+  --success-bg: rgba(79, 132, 96, 0.22);
+  --success-text: #AEDAB9;
 
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.20);
-  --shadow-sm: 0 3px 10px rgba(0, 0, 0, 0.28);
-  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.36);
-  --shadow-lg: 0 18px 42px rgba(0, 0, 0, 0.55);
-  --shadow-nav: 0 -4px 20px rgba(0, 0, 0, 0.35);
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.22);
+  --shadow-sm: 0 3px 10px rgba(0, 0, 0, 0.30);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.38);
+  --shadow-lg: 0 18px 42px rgba(0, 0, 0, 0.58);
+  --shadow-nav: 0 -4px 20px rgba(0, 0, 0, 0.38);
+}
+
+/* ==========================================================================
+   Accessible Font Scaling (Standard / Large / Extra Large)
+   ========================================================================== */
+html[data-font-scale="large"] {
+  font-size: 18px;
+  --nav-height: 72px;
+}
+
+html[data-font-scale="xlarge"] {
+  font-size: 20px;
+  --nav-height: 76px;
 }

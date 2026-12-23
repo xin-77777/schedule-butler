@@ -13,6 +13,13 @@ export const APP_VERSION = '1.2.0';
 export const STORAGE_KEY = 'schedule_butler_data_v1';
 export const API_KEY_STORAGE = 'schedule_butler_gemini_key';
 export const THEME_STORAGE = 'schedule_butler_theme';
+export const FONT_SCALE_STORAGE = 'schedule_butler_font_scale';
+
+export const FONT_SCALE_OPTIONS = [
+  { key: 'normal', label: '標準', shortLabel: 'A', percent: '100%' },
+  { key: 'large', label: '偏大', shortLabel: 'A+', percent: '112%' },
+  { key: 'xlarge', label: '特大', shortLabel: 'A++', percent: '125%' }
+];
 
 export const INVENTORY_CATEGORIES = [
   '日用品',
@@ -348,7 +355,7 @@ class AppStore {
     }
     const meta = document.getElementById('meta-theme-color');
     if (meta) {
-      meta.setAttribute('content', mode === 'dark' ? '#171C19' : '#7A9A84');
+      meta.setAttribute('content', mode === 'dark' ? '#1D1510' : '#D4763B');
     }
     this.emit();
   }
@@ -357,6 +364,31 @@ class AppStore {
     const next = this.getTheme() === 'dark' ? 'light' : 'dark';
     this.setTheme(next);
     return next;
+  }
+
+  getFontScale() {
+    const saved = localStorage.getItem(FONT_SCALE_STORAGE);
+    return FONT_SCALE_OPTIONS.some((o) => o.key === saved) ? saved : 'normal';
+  }
+
+  setFontScale(scale) {
+    const valid = FONT_SCALE_OPTIONS.some((o) => o.key === scale) ? scale : 'normal';
+    localStorage.setItem(FONT_SCALE_STORAGE, valid);
+    if (valid === 'normal') {
+      document.documentElement.removeAttribute('data-font-scale');
+    } else {
+      document.documentElement.setAttribute('data-font-scale', valid);
+    }
+    this.emit();
+    return valid;
+  }
+
+  cycleFontScale() {
+    const current = this.getFontScale();
+    const idx = FONT_SCALE_OPTIONS.findIndex((o) => o.key === current);
+    const nextOpt = FONT_SCALE_OPTIONS[(idx + 1) % FONT_SCALE_OPTIONS.length];
+    this.setFontScale(nextOpt.key);
+    return nextOpt;
   }
 
   getApiKey() {
@@ -764,6 +796,7 @@ class AppStore {
       version: APP_VERSION,
       exportedAt: new Date().toISOString(),
       theme: this.getTheme(),
+      fontScale: this.getFontScale(),
       data: this.data
     };
     if (!excludeApiKey) {
@@ -804,6 +837,9 @@ class AppStore {
 
     if (typeof parsed.geminiApiKey === 'string' && parsed.geminiApiKey.trim()) {
       localStorage.setItem(API_KEY_STORAGE, parsed.geminiApiKey.trim());
+    }
+    if (parsed.fontScale && FONT_SCALE_OPTIONS.some((o) => o.key === parsed.fontScale)) {
+      this.setFontScale(parsed.fontScale);
     }
     if (parsed.theme === 'dark' || parsed.theme === 'light') {
       this.setTheme(parsed.theme);
