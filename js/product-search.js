@@ -232,18 +232,95 @@ async function searchOpenverse(query, signal) {
     .filter((c) => c.url.startsWith('http') && !/\.svg/i.test(c.url));
 }
 
+async function searchGoogleImages(query, { apiKey, cx, signal, num = 10 } = {}) {
+  if (!query || !apiKey || !cx) return [];
+  const params = new URLSearchParams({
+    key: apiKey.trim(),
+    cx: cx.trim(),
+    searchType: 'image',
+    num: String(Math.min(10, Math.max(1, num))),
+    hl: 'zh-TW',
+    gl: 'tw',
+    safe: 'active',
+    q: query
+  });
+  const url = `https://www.googleapis.com/customsearch/v1?${params.toString()}`;
+  const data = await fetchJsonWithTimeout(url, 8000, signal);
+  const items = Array.isArray(data?.items) ? data.items : [];
+  return items
+    .map((it) => {
+      const link = it.link || '';
+      const thumb = it.image?.thumbnailLink || link;
+      const domain = (it.displayLink || '').replace(/^www\./i, '');
+      return {
+        url: link,
+        thumb,
+        source: domain ? `Google・${domain}` : 'Google 圖片',
+        isGoogle: true,
+        domain,
+        title: it.title || query
+      };
+    })
+    .filter((c) => c.url.startsWith('http') && !/\.svg(\?|$)/i.test(c.url));
+}
+
+/**
+ * 測試 Google Custom Search API Key 與搜尋引擎 ID（CX）是否有效
+ * @param {{ apiKey: string, cx: string }} config
+ * @returns {Promise<{ count: number, sampleTitle: string }>}
+ */
+export async function testGoogleSearchConnection({ apiKey, cx }) {
+  const key = (apiKey || '').trim();
+  const engineId = (cx || '').trim();
+  if (!key || !engineId) {
+    throw new Error('請同時填入 Google API Key 與搜尋引擎 ID（CX）');
+  }
+  const params = new URLSearchParams({
+    key,
+    cx: engineId,
+    searchType: 'image',
+    num: '2',
+    hl: 'zh-TW',
+    gl: 'tw',
+    safe: 'active',
+    q: 'Torriden 精華液'
+  });
+  const res = await fetch(`https://www.googleapis.com/customsearch/v1?${params.toString()}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = data?.error?.message || `HTTP ${res.status}`;
+    throw new Error(msg);
+  }
+  const items = Array.isArray(data?.items) ? data.items : [];
+  if (!items.length) {
+    throw new Error('連線成功但沒有回傳圖片，請確認搜尋引擎已開啟「圖片搜尋」與「搜尋整個網路」');
+  }
+  return {
+    count: items.length,
+    sampleTitle: items[0].title || '圖片結果'
+  };
+}
+
 /**
  * 多來源搜尋候選商品圖，依相關度由高至低排序
+ * 若有設定 Google Custom Search API Key 與 CX，優先納入 Google 台灣圖片結果
  * @param {string} rawName
- * @param {{ signal?: AbortSignal, limit?: number, sequential?: boolean }} options
- * @returns {Promise<Array<{url:string, thumb:string, source:string, title:string, score:number}>>}
+ * @param {{ signal?: AbortSignal, limit?: number, sequential?: boolean, googleConfig?: { apiKey?: string, cx?: string }|null, googleOnly?: boolean }} options
+ * @returns {Promise<Array<{url:string, thumb:string, source:string, title:string, score:number, isGoogle?:boolean}>>}
  */
-export async function searchProductImageCandidates(rawName, { signal = null, limit = 18, sequential = false } = {}) {
+export async function searchProductImageCandidates(
+  rawName,
+  { signal = null, limit = 18, sequential = false, googleConfig = null, googleOnly = false } = {}
+) {
   if (signal?.aborted) throw createAbortError();
   const info = analyzeQuery(rawName);
   if (!info.cleaned) return [];
 
-  const runners = buildSourceTasksWithSignal(info, signal);
+  const hasGoogle = Boolean(googleConfig?.apiKey?.trim() && googleConfig?.cx?.trim());
+  const runners = buildSourceTasksWithSignal(info, signal, {
+    googleConfig: hasGoogle ? googleConfig : null,
+    googleOnly: hasGoogle && googleOnly
+  });
 
   let lists = [];
   if (sequential) {
@@ -268,21 +345,44 @@ export async function searchProductImageCandidates(rawName, { signal = null, lim
     for (const c of list) {
       if (!c?.url || seen.has(c.url)) continue;
       seen.add(c.url);
-      merged.push({ ...c, score: scoreCandidate(info, c.title) });
+      let score = scoreCandidate(info, c.title);
+      // Google 台灣搜尋結果本身已高度語意相關，給予合理基準分與優先權
+      if (c.isGoogle) {
+        score = Math.min(1, Math.max(score, 0.72) + 0.12);
+        score = Math.round(score * 100) / 100;
+      }
+      merged.push({ ...c, score });
     }
   }
-  merged.sort((a, b) => b.score - a.score);
+  merged.sort((a, b) => {
+    if (Boolean(a.isGoogle) !== Boolean(b.isGoogle)) return a.isGoogle ? -1 : 1;
+    return b.score - a.score;
+  });
   return merged.slice(0, limit);
 }
 
-function buildSourceTasksWithSignal(info, signal) {
+function buildSourceTasksWithSignal(info, signal, { googleConfig = null, googleOnly = false } = {}) {
+  const runners = [];
+  if (googleConfig?.apiKey && googleConfig?.cx) {
+    // Google 支援完整中英文商品名（含台灣通路關鍵字），直接用清理後的完整品名效果最好
+    runners.push(() =>
+      searchGoogleImages(info.cleaned, {
+        apiKey: googleConfig.apiKey,
+        cx: googleConfig.cx,
+        signal,
+        num: 10
+      })
+    );
+    if (googleOnly) return runners;
+  }
+
   const primary = info.latinQuery || info.cleaned;
-  const runners = [
+  runners.push(
     () => searchOpenProducts('world.openbeautyfacts.org', primary, signal),
     () => searchOpenProducts('world.openfoodfacts.org', primary, signal),
     () => searchWikimediaCommons(primary, signal),
     () => searchOpenverse(primary, signal)
-  ];
+  );
   if (info.cjk.size) runners.push(() => searchWikipedia('zh', info.zhQuery, signal));
   if (info.latinQuery) runners.push(() => searchWikipedia('en', info.latinQuery, signal));
   return runners;
@@ -346,14 +446,22 @@ export const AUTO_IMAGE_MIN_SCORE = 0.6;
 /**
  * 依據商品名稱自動搜尋「高信心」商品縮圖；相關度不足時回傳 null（維持預設圖示）
  * @param {string} rawName
- * @param {{ signal?: AbortSignal, minScore?: number }} options
+ * @param {{ signal?: AbortSignal, minScore?: number, googleConfig?: { apiKey?: string, cx?: string }|null }} options
  * @returns {Promise<{ url: string, source: string, title: string, score: number } | null>}
  */
-export async function searchProductImage(rawName, { signal = null, minScore = AUTO_IMAGE_MIN_SCORE } = {}) {
-  const list = await searchProductImageCandidates(rawName, { signal, limit: 8, sequential: true });
+export async function searchProductImage(
+  rawName,
+  { signal = null, minScore = AUTO_IMAGE_MIN_SCORE, googleConfig = null } = {}
+) {
+  const list = await searchProductImageCandidates(rawName, {
+    signal,
+    limit: 10,
+    sequential: true,
+    googleConfig
+  });
   const confident = list.filter((c) => c.score >= minScore);
-  // 依分數順序找出第一張實際可載入的圖片
-  for (const c of confident.slice(0, 3)) {
+  // 依分數順序找出第一張實際可載入的圖片（Google 來源會優先嘗試）
+  for (const c of confident.slice(0, 4)) {
     if (signal?.aborted) throw createAbortError();
     if (await verifyImageLoadable(c.url, 4500, signal)) return c;
   }

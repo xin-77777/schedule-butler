@@ -18,6 +18,8 @@ export const THEME_STORAGE = 'schedule_butler_theme';
 export const FONT_SCALE_STORAGE = 'schedule_butler_font_scale';
 export const NOTIFY_ENABLED_STORAGE = 'schedule_butler_notify_enabled';
 export const NOTIFY_LAST_STORAGE = 'schedule_butler_notify_last';
+export const GOOGLE_SEARCH_KEY_STORAGE = 'schedule_butler_gsearch_key';
+export const GOOGLE_SEARCH_CX_STORAGE = 'schedule_butler_gsearch_cx';
 
 export const FONT_SCALE_OPTIONS = [
   { key: 'normal', label: '標準', shortLabel: 'A', percent: '100%' },
@@ -420,6 +422,26 @@ class AppStore {
     } else {
       localStorage.removeItem(API_KEY_STORAGE);
     }
+    this.emit();
+  }
+
+  getGoogleSearchConfig() {
+    const apiKey = (localStorage.getItem(GOOGLE_SEARCH_KEY_STORAGE) || '').trim();
+    const cx = (localStorage.getItem(GOOGLE_SEARCH_CX_STORAGE) || '').trim();
+    return {
+      apiKey,
+      cx,
+      configured: Boolean(apiKey && cx)
+    };
+  }
+
+  setGoogleSearchConfig({ apiKey = '', cx = '' } = {}) {
+    const k = (apiKey || '').trim();
+    const c = (cx || '').trim();
+    if (k) localStorage.setItem(GOOGLE_SEARCH_KEY_STORAGE, k);
+    else localStorage.removeItem(GOOGLE_SEARCH_KEY_STORAGE);
+    if (c) localStorage.setItem(GOOGLE_SEARCH_CX_STORAGE, c);
+    else localStorage.removeItem(GOOGLE_SEARCH_CX_STORAGE);
     this.emit();
   }
 
@@ -835,6 +857,9 @@ class AppStore {
     if (!excludeApiKey) {
       const key = this.getApiKey();
       if (key) payload.geminiApiKey = key;
+      const gsearch = this.getGoogleSearchConfig();
+      if (gsearch.apiKey) payload.googleSearchApiKey = gsearch.apiKey;
+      if (gsearch.cx) payload.googleSearchCx = gsearch.cx;
     }
     return JSON.stringify(payload, null, 2);
   }
@@ -870,6 +895,12 @@ class AppStore {
 
     if (typeof parsed.geminiApiKey === 'string' && parsed.geminiApiKey.trim()) {
       localStorage.setItem(API_KEY_STORAGE, parsed.geminiApiKey.trim());
+    }
+    if (typeof parsed.googleSearchApiKey === 'string' && parsed.googleSearchApiKey.trim()) {
+      localStorage.setItem(GOOGLE_SEARCH_KEY_STORAGE, parsed.googleSearchApiKey.trim());
+    }
+    if (typeof parsed.googleSearchCx === 'string' && parsed.googleSearchCx.trim()) {
+      localStorage.setItem(GOOGLE_SEARCH_CX_STORAGE, parsed.googleSearchCx.trim());
     }
     if (parsed.fontScale && FONT_SCALE_OPTIONS.some((o) => o.key === parsed.fontScale)) {
       this.setFontScale(parsed.fontScale);

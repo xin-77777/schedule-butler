@@ -158,7 +158,8 @@ export async function startBatchImageFill() {
       renderProgressBanner();
 
       try {
-        const found = await searchProductImage(item.name, { signal });
+        const googleConfig = store.getGoogleSearchConfig();
+        const found = await searchProductImage(item.name, { signal, googleConfig });
         if (signal.aborted) {
           aborted = true;
           break;

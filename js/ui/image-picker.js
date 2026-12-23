@@ -1,10 +1,13 @@
 /**
  * 多來源網路商品圖片選擇器彈窗
+ * - 支援 Google Custom Search 圖片搜尋（已設定 API Key 與 CX 時優先顯示 Google 台灣結果，含台灣網購平台圖片）
+ * - 支援「僅 Google 圖片」／「全部來源」切換
  * - 支援自訂關鍵字重新搜尋（例如輸入英文品牌名或簡短品名）
  * - 自動依相關度排序並預選最高分候選（標示「推薦」）
- * - 自動過濾／隱藏載入失敗的圖片，點選即可套用，或改用分類預設圖
+ * - 自動過濾／隱藏載入失敗的圖片，點選即可套用
  */
 
+import { store } from '../store.js';
 import { searchProductImageCandidates } from '../product-search.js';
 import { escapeHtml } from '../image-utils.js';
 import { ICONS } from './icons.js';
@@ -19,6 +22,9 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
   let candidates = [];
   let selectedIdx = -1;
 
+  const googleConfig = store.getGoogleSearchConfig();
+  let googleOnly = googleConfig.configured; // 已設定 Google 時預設先只看 Google 圖片，結果更精準
+
   const overlay = document.createElement('div');
   overlay.className = 'modal-backdrop img-picker-overlay';
   overlay.innerHTML = `
@@ -30,12 +36,27 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
       </div>
       <div class="modal-body">
         <div class="img-picker-search-row">
-          <input type="text" id="img-picker-query" class="form-input" value="${escapeHtml(query)}" placeholder="輸入品牌或品名關鍵字（英文品牌更準確）" />
+          <input type="text" id="img-picker-query" class="form-input" value="${escapeHtml(query)}" placeholder="輸入品牌或品名關鍵字" />
           <button type="button" class="btn btn-primary btn-sm" id="img-picker-search-btn">搜尋</button>
         </div>
-        <p class="form-hint" id="img-picker-hint">
-          多來源搜尋 Open Beauty/Food Facts、Wikimedia、維基百科與 Openverse；若結果不符，可精簡為英文品牌名重搜。
-        </p>
+        ${
+          googleConfig.configured
+            ? `
+              <div class="img-picker-mode-row" role="tablist" aria-label="圖片來源模式">
+                <button type="button" class="badge ${googleOnly ? 'badge-sage' : 'badge-neutral'}" style="cursor:pointer;border:none;" data-picker-mode="google">
+                  🔍 僅 Google 圖片
+                </button>
+                <button type="button" class="badge ${!googleOnly ? 'badge-sage' : 'badge-neutral'}" style="cursor:pointer;border:none;" data-picker-mode="all">
+                  🌐 Google ＋ 開放圖庫
+                </button>
+              </div>
+            `
+            : `
+              <div class="img-picker-setup-tip">
+                <span>💡 尚未設定 Google 圖片搜尋，目前僅查開放圖庫。至「設定備份」填入 Google API Key 與 CX 即可直接顯示 Google 圖片（含台灣網購商品照）。</span>
+              </div>
+            `
+        }
         <div id="img-picker-status" class="img-picker-status"></div>
         <div id="img-picker-grid" class="img-picker-grid" role="listbox" aria-label="網路圖片候選清單"></div>
       </div>
@@ -71,6 +92,18 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
   const cancelBtn = modal.element.querySelector('#img-picker-cancel');
   const confirmBtn = modal.element.querySelector('#img-picker-confirm');
 
+  // Bind Google vs All mode switch when configured
+  modal.element.querySelectorAll('[data-picker-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      googleOnly = btn.dataset.pickerMode === 'google';
+      modal.element.querySelectorAll('[data-picker-mode]').forEach((b) => {
+        const active = (b.dataset.pickerMode === 'google') === googleOnly;
+        b.className = `badge ${active ? 'badge-sage' : 'badge-neutral'}`;
+      });
+      if (queryInput.value.trim()) runSearch();
+    });
+  });
+
   function updateSelectionUI() {
     gridEl.querySelectorAll('.img-picker-card').forEach((card) => {
       const idx = Number(card.dataset.idx);
@@ -79,18 +112,18 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
       card.setAttribute('aria-selected', isSelected ? 'true' : 'false');
     });
     confirmBtn.disabled = selectedIdx < 0 || !candidates[selectedIdx];
-    if (selectedIdx >= 0 && candidates[selectedIdx]) {
-      confirmBtn.textContent = '套用已選圖片';
-    } else {
-      confirmBtn.textContent = '請點選圖片';
-    }
+    confirmBtn.textContent = selectedIdx >= 0 && candidates[selectedIdx] ? '套用已選圖片' : '請點選圖片';
   }
 
   function renderCandidates() {
     if (!candidates.length) {
       gridEl.innerHTML = `
         <div class="img-picker-empty">
-          找不到符合的公開圖片。建議精簡關鍵字（例如只留品牌名「Torriden」或英文品名）再搜尋一次。
+          找不到符合的圖片。${
+            googleConfig.configured
+              ? '可嘗試微調關鍵字，或切換為「Google ＋ 開放圖庫」重新搜尋。'
+              : '建議精簡為英文品牌名重搜，或至「設定備份」設定 Google 圖片搜尋金鑰。'
+          }
         </div>
       `;
       selectedIdx = -1;
@@ -98,7 +131,6 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
       return;
     }
 
-    // 自動預選最高分候選
     selectedIdx = 0;
     const topScore = candidates[0]?.score ?? 0;
 
@@ -118,14 +150,14 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
             </div>
             <div class="img-picker-meta">
               <div class="img-picker-title" title="${safeTitle}">${safeTitle}</div>
-              <div class="img-picker-sub">${safeSource}${pct > 0 ? `・符合度 ${pct}%` : ''}</div>
+              <div class="img-picker-sub">${safeSource}${!item.isGoogle && pct > 0 ? `・符合度 ${pct}%` : ''}</div>
             </div>
           </button>
         `;
       })
       .join('');
 
-    // 隱藏實際載入失敗的破圖卡片，若原本選中的載入失敗則自動改選下一張可用圖
+    // 隱藏載入失敗的圖片，若原選中圖載入失敗則自動改選下一張可用圖
     gridEl.querySelectorAll('.img-picker-card').forEach((card) => {
       const idx = Number(card.dataset.idx);
       const img = card.querySelector('img');
@@ -157,7 +189,7 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
   async function runSearch() {
     const q = (queryInput.value || '').trim();
     if (!q) {
-      showToast('請輸入要搜尋的商品名稱或關鍵字', 'error');
+      showToast('請輸入要搜尋的商品名稱或關鍵字', 'danger');
       queryInput.focus();
       return;
     }
@@ -168,17 +200,31 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
 
     searchBtn.disabled = true;
     confirmBtn.disabled = true;
-    statusEl.innerHTML = `<span class="img-picker-loading">🔍 正在多來源搜尋「${escapeHtml(q)}」的候選圖片…</span>`;
+    const modeLabel = googleConfig.configured
+      ? googleOnly
+        ? 'Google 圖片'
+        : 'Google 與開放圖庫'
+      : '開放圖庫';
+    statusEl.innerHTML = `<span class="img-picker-loading">🔍 正在搜尋 ${modeLabel}：「${escapeHtml(q)}」…</span>`;
     gridEl.innerHTML = '';
 
     try {
-      const results = await searchProductImageCandidates(q, { signal, limit: 18, sequential: false });
+      const results = await searchProductImageCandidates(q, {
+        signal,
+        limit: 18,
+        sequential: false,
+        googleConfig: googleConfig.configured ? googleConfig : null,
+        googleOnly: googleConfig.configured && googleOnly
+      });
       if (signal.aborted) return;
       candidates = results;
       if (results.length) {
-        statusEl.textContent = `找到 ${results.length} 張候選圖片（已自動依品名相關度排序，請點選確認）`;
+        const googleCount = results.filter((r) => r.isGoogle).length;
+        statusEl.textContent = googleCount
+          ? `找到 ${results.length} 張候選圖片（含 ${googleCount} 張 Google 圖片，已自動預選最佳結果）`
+          : `找到 ${results.length} 張候選圖片（已依品名相關度排序，請點選確認）`;
       } else {
-        statusEl.textContent = `查無「${q}」的公開圖片`;
+        statusEl.textContent = `查無「${q}」的圖片結果`;
       }
       renderCandidates();
     } catch (err) {
@@ -201,6 +247,7 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
     const picked = candidates[selectedIdx];
     if (!picked) return;
     if (typeof onSelect === 'function') {
+      // 優先使用原圖 link，若選中卡片已確認可載入則套用
       onSelect(picked.url, { source: picked.source, title: picked.title });
     }
     modal.close();
@@ -209,7 +256,7 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
   if (query.trim()) {
     runSearch();
   } else {
-    statusEl.textContent = '請輸入商品名稱或英文品牌後點擊「搜尋」。';
+    statusEl.textContent = '請輸入商品名稱或品牌後點擊「搜尋」。';
     setTimeout(() => queryInput.focus(), 80);
   }
 }
