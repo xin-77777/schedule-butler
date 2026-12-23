@@ -13,6 +13,9 @@ import {
   todayStr,
   computeInventoryDueDate,
   getPaoStats,
+  getInventoryReminder,
+  DEFAULT_REMINDER_DAYS,
+  formatDueLabel,
   formatPaoLabel,
   formatCurrency
 } from '../date-utils.js';
@@ -22,7 +25,7 @@ import {
   getCategoryFallbackSvgDataUrl,
   escapeHtml
 } from '../image-utils.js';
-import { searchProductImage } from '../product-search.js';
+import { downloadInventoryIcs, downloadInventoryRemindersIcs } from '../ics-export.js';
 import { analyzePackagingImage, analyzeReceiptImage } from '../gemini-api.js';
 import { ICONS } from './icons.js';
 import {
@@ -35,9 +38,10 @@ import {
   openLightbox
 } from './modal.js';
 import { startBatchImageFill, isBatchImageFillRunning } from './batch-image-fill.js';
+import { openWebImagePicker } from './image-picker.js';
 
 let activeCategory = '全部';
-let activeStatusFilter = 'all'; // 'all' | 'in_use' | 'unopened' | 'low'
+let activeStatusFilter = 'all'; // 'all' | 'in_use' | 'unopened' | 'expiring' | 'low'
 let searchQuery = '';
 
 export function renderInventoryView(container) {
@@ -46,12 +50,22 @@ export function renderInventoryView(container) {
   const activeSerums = store.getActiveSerums();
   const missingImgCount = store.getMissingImageInventoryItems().length;
   const batchRunning = isBatchImageFillRunning();
+  const expiryReminders = store.getExpiryReminders();
+  const expiredCount = expiryReminders.filter((e) => e.reminder.level === 'expired').length;
+  const soonCount = expiryReminders.length - expiredCount;
+  const allWithDue = state.inventory
+    .map((item) => ({ item, reminder: getInventoryReminder(item) }))
+    .filter(({ reminder }) => Boolean(reminder.dueDate));
 
   const filtered = state.inventory.filter((item) => {
     if (activeCategory !== '全部' && item.category !== activeCategory) return false;
     if (activeStatusFilter === 'in_use' && item.status !== 'in_use') return false;
     if (activeStatusFilter === 'unopened' && item.status !== 'unopened') return false;
     if (activeStatusFilter === 'low' && Number(item.stock) > Number(item.lowStockThreshold)) return false;
+    if (activeStatusFilter === 'expiring') {
+      const rem = getInventoryReminder(item);
+      if (rem.level !== 'expired' && rem.level !== 'soon') return false;
+    }
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
       const hay = `${item.name} ${item.category} ${item.notes || ''} ${item.storeName || ''}`.toLowerCase();
@@ -62,11 +76,78 @@ export function renderInventoryView(container) {
 
   // Sort: in_use urgent first, then in_use, then unopened
   filtered.sort((a, b) => {
+    if (activeStatusFilter === 'expiring') {
+      const ra = getInventoryReminder(a);
+      const rb = getInventoryReminder(b);
+      return (ra.days ?? 99999) - (rb.days ?? 99999);
+    }
     if (a.status !== b.status) return a.status === 'in_use' ? -1 : 1;
-    const da = a.nextDueDate || '9999-12-31';
-    const db = b.nextDueDate || '9999-12-31';
+    const da = a.nextDueDate || a.expiryDate || '9999-12-31';
+    const db = b.nextDueDate || b.expiryDate || '9999-12-31';
     return da.localeCompare(db);
   });
+
+  const reminderCardHtml = `
+    <section class="expiry-reminder-card ${expiredCount > 0 ? 'is-danger' : soonCount > 0 ? 'is-warning' : 'is-ok'}" aria-label="日用庫存到期提醒">
+      <div class="expiry-reminder-head">
+        <div class="expiry-reminder-title">
+          <span>⏰ 到期提醒</span>
+          ${
+            expiryReminders.length > 0
+              ? `
+                ${expiredCount > 0 ? `<span class="badge badge-danger">已過期 ${expiredCount}</span>` : ''}
+                ${soonCount > 0 ? `<span class="badge badge-warning">即將到期 ${soonCount}</span>` : ''}
+              `
+              : `<span class="badge badge-success">全部效期正常</span>`
+          }
+        </div>
+        <div class="expiry-reminder-actions">
+          ${
+            expiryReminders.length > 0
+              ? `<button type="button" class="btn btn-outline btn-sm" id="btn-filter-expiring">
+                   ${activeStatusFilter === 'expiring' ? '顯示全部' : '篩選檢視'}
+                 </button>`
+              : ''
+          }
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            id="btn-export-inv-reminders"
+            title="將有設定效期的庫存匯出至手機行事曆（.ics）"
+            ${allWithDue.length === 0 ? 'disabled' : ''}
+          >
+            ${ICONS.calendarPlus} 匯出提醒 .ics
+          </button>
+        </div>
+      </div>
+      ${
+        expiryReminders.length > 0
+          ? `
+            <div class="expiry-reminder-list">
+              ${expiryReminders
+                .slice(0, 3)
+                .map(({ item, reminder }) => {
+                  const isExp = reminder.level === 'expired';
+                  return `
+                    <div class="expiry-reminder-row">
+                      <span class="status-light ${isExp ? 'red' : 'yellow'}"></span>
+                      <span class="expiry-reminder-name">${escapeHtml(item.name)}</span>
+                      <span class="badge ${isExp ? 'badge-danger' : 'badge-warning'}">${escapeHtml(formatDueLabel(reminder.days))}</span>
+                    </div>
+                  `;
+                })
+                .join('')}
+              ${
+                expiryReminders.length > 3
+                  ? `<div class="expiry-reminder-more">另有 ${expiryReminders.length - 3} 項提醒中，可點擊「篩選檢視」查看全部</div>`
+                  : ''
+              }
+            </div>
+          `
+          : `<p class="expiry-reminder-sub">可於各商品編輯中自訂「提前提醒天數」（預設 7 天），並可一鍵匯出至手機行事曆。</p>`
+      }
+    </section>
+  `;
 
   container.innerHTML = `
     <div class="view-enter" style="display:flex;flex-direction:column;gap:12px;">
@@ -96,7 +177,7 @@ export function renderInventoryView(container) {
           type="button"
           class="batch-pill-btn"
           id="btn-batch-fill-images"
-          title="為所有尚未設定圖片的商品自動搜尋公開縮圖"
+          title="為所有尚未設定圖片的商品自動搜尋高相關度公開縮圖"
           ${batchRunning ? 'disabled' : ''}
         >
           <span>✨ ${batchRunning ? '補圖中…' : '批次補圖'}</span>
@@ -106,6 +187,9 @@ export function renderInventoryView(container) {
           精華液服役 ${activeSerums.length}/${SERUM_MAX_ACTIVE}
         </span>
       </div>
+
+      <!-- Expiry Reminder Summary Card -->
+      ${reminderCardHtml}
 
       <!-- Category Chips -->
       <div class="chip-scroll" role="tablist" aria-label="庫存分類篩選">
@@ -126,6 +210,7 @@ export function renderInventoryView(container) {
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
         ${[
           ['all', '全部'],
+          ['expiring', `即將到期${expiryReminders.length ? ` (${expiryReminders.length})` : ''}`],
           ['in_use', '使用中'],
           ['unopened', '未拆封'],
           ['low', '低庫存']
@@ -134,7 +219,13 @@ export function renderInventoryView(container) {
             ([key, label]) => `
               <button
                 type="button"
-                class="badge ${activeStatusFilter === key ? 'badge-sage' : 'badge-neutral'}"
+                class="badge ${
+                  activeStatusFilter === key
+                    ? key === 'expiring'
+                      ? 'badge-warning'
+                      : 'badge-sage'
+                    : 'badge-neutral'
+                }"
                 style="cursor:pointer;border:none;"
                 data-inv-status="${key}"
               >${label}</button>
@@ -200,6 +291,25 @@ export function renderInventoryView(container) {
 
   container.querySelector('#btn-batch-fill-images')?.addEventListener('click', () => {
     startBatchImageFill();
+  });
+
+  container.querySelector('#btn-filter-expiring')?.addEventListener('click', () => {
+    activeStatusFilter = activeStatusFilter === 'expiring' ? 'all' : 'expiring';
+    renderInventoryView(container);
+  });
+
+  container.querySelector('#btn-export-inv-reminders')?.addEventListener('click', () => {
+    const targets = expiryReminders.length ? expiryReminders : allWithDue;
+    if (!targets.length) {
+      showToast('目前尚無可匯出的效期項目', 'danger');
+      return;
+    }
+    try {
+      downloadInventoryRemindersIcs(targets);
+      showToast(`已匯出 ${targets.length} 筆庫存到期提醒（.ics）`);
+    } catch (err) {
+      showToast(err.message || '匯出失敗', 'danger');
+    }
   });
 
   // Bind card actions
@@ -307,6 +417,35 @@ export function renderInventoryView(container) {
     });
   });
 
+  container.querySelectorAll('[data-inv-pick-img]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const item = state.inventory.find((i) => i.id === el.dataset.invPickImg);
+      if (!item) return;
+      openWebImagePicker({
+        query: item.name,
+        title: `選擇網路圖片・${item.name}`,
+        onSelect: (url, meta) => {
+          store.updateInventoryImage(item.id, url);
+          showToast(`已更新「${item.name}」商品圖片${meta?.source ? `（${meta.source}）` : ''}`);
+        }
+      });
+    });
+  });
+
+  container.querySelectorAll('[data-inv-ics]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const item = state.inventory.find((i) => i.id === btn.dataset.invIcs);
+      if (!item) return;
+      const rem = getInventoryReminder(item);
+      try {
+        downloadInventoryIcs(item, rem);
+        showToast(`已下載「${item.name}」到期提醒（提前 ${rem.reminderDays} 天）`);
+      } catch (err) {
+        showToast(err.message || '無法匯出行事曆提醒', 'danger');
+      }
+    });
+  });
+
   container.querySelectorAll('[data-inv-del]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const item = state.inventory.find((i) => i.id === btn.dataset.invDel);
@@ -329,6 +468,7 @@ function renderInventoryCard(item) {
   const isInUse = item.status === 'in_use';
   const isLowStock = Number(item.stock) <= Number(item.lowStockThreshold);
   const pao = getPaoStats(item);
+  const reminder = getInventoryReminder(item);
   const hisCount = store.getHistoryForTarget('inventory', item.id).length;
 
   let paoHtml = '';
@@ -358,19 +498,33 @@ function renderInventoryCard(item) {
     `;
   }
 
+  const reminderBadge =
+    reminder.level === 'expired'
+      ? `<span class="badge badge-danger">⏰ ${escapeHtml(formatDueLabel(reminder.days))}</span>`
+      : reminder.level === 'soon'
+      ? `<span class="badge badge-warning">⏰ ${escapeHtml(formatDueLabel(reminder.days))}</span>`
+      : '';
+
   const priceTag = item.priceTWD > 0 ? `<span class="badge badge-neutral">${formatCurrency(item.priceTWD)}</span>` : '';
 
   return `
     <article class="inv-card" data-inv-id="${escapeHtml(item.id)}">
       <div class="inv-head">
-        <div class="inv-thumb-wrap">
+        <button
+          type="button"
+          class="inv-thumb-wrap inv-thumb-btn"
+          data-inv-pick-img="${escapeHtml(item.id)}"
+          title="點擊選擇網路商品圖"
+          aria-label="為「${escapeHtml(item.name)}」選擇網路圖片"
+        >
           ${buildSafeImgHtml({
             src: item.imageUrl,
             category: item.category,
             alt: item.name,
             className: 'inv-thumb'
           })}
-        </div>
+          <span class="inv-thumb-edit-tag" aria-hidden="true">🌐</span>
+        </button>
         <div class="inv-info">
           <div class="inv-title-row">
             <h3 class="inv-name">${escapeHtml(item.name)}</h3>
@@ -383,11 +537,13 @@ function renderInventoryCard(item) {
             <span class="badge ${isLowStock ? 'badge-info' : 'badge-neutral'}">
               未拆封庫存 ${item.stock}
             </span>
+            ${reminderBadge}
             ${priceTag}
           </div>
           <div class="inv-meta-row">
             <span>效期／週期：${escapeHtml(formatPaoLabel(item.paoValue, item.paoUnit))}</span>
             ${item.expiryDate ? `<span>EXP：${escapeHtml(item.expiryDate)}</span>` : ''}
+            ${reminder.dueDate ? `<span>提前 ${reminder.reminderDays} 天提醒</span>` : ''}
             ${item.storeName ? `<span>來源：${escapeHtml(item.storeName)}</span>` : ''}
           </div>
         </div>
@@ -409,6 +565,16 @@ function renderInventoryCard(item) {
             : `<button type="button" class="btn btn-primary btn-sm" data-inv-open="${escapeHtml(item.id)}">
                  ${ICONS.droplet} 開封
                </button>`
+        }
+        <button type="button" class="btn btn-outline btn-sm" data-inv-pick-img="${escapeHtml(item.id)}" title="從網路候選圖中挑選商品圖片">
+          🌐 選網路圖
+        </button>
+        ${
+          reminder.dueDate
+            ? `<button type="button" class="btn btn-outline btn-sm" data-inv-ics="${escapeHtml(item.id)}" title="加入手機行事曆到期提醒（提前 ${reminder.reminderDays} 天）">
+                 ${ICONS.calendarPlus} 提醒
+               </button>`
+            : ''
         }
         <button type="button" class="btn btn-outline btn-sm" data-inv-history="${escapeHtml(item.id)}">
           ${ICONS.history} 歷史 (${hisCount})
@@ -457,7 +623,7 @@ function openInventoryFormSheet(existing) {
     </div>
 
     <form id="inventory-form" style="display:flex;flex-direction:column;gap:12px;">
-      <!-- Name + Auto Search Image -->
+      <!-- Name + Pick Web Image -->
       <div class="form-group">
         <label class="form-label" for="inv-name">商品名稱 *</label>
         <div class="form-row-inline">
@@ -471,7 +637,7 @@ function openInventoryFormSheet(existing) {
             required
           />
           <button type="button" class="btn btn-secondary btn-sm" id="btn-auto-find-img">
-            ${ICONS.search} 自動找商品圖
+            🌐 選擇網路圖片
           </button>
         </div>
       </div>
@@ -502,7 +668,7 @@ function openInventoryFormSheet(existing) {
           value="${escapeHtml(initImg.startsWith('data:') ? '' : initImg)}"
         />
         <input type="hidden" id="inv-image-dataurl" value="${escapeHtml(initImg.startsWith('data:') ? initImg : '')}" />
-        <div id="inv-img-hint" class="form-hint">手動上傳的照片會自動壓縮至 1024px 以內（JPEG 0.8）。</div>
+        <div id="inv-img-hint" class="form-hint">可點擊「選擇網路圖片」從多張候選圖挑選，或手動上傳照片（自動壓縮至 1024px）。</div>
       </div>
 
       <div class="form-row-2">
@@ -559,9 +725,15 @@ function openInventoryFormSheet(existing) {
         </div>
       </div>
 
-      <div class="form-group">
-        <label class="form-label" for="inv-next-due">預計到期／更換日（自動推算）</label>
-        <input type="date" id="inv-next-due" class="form-input" value="${escapeHtml(existing?.nextDueDate || '')}" />
+      <div class="form-row-2">
+        <div class="form-group">
+          <label class="form-label" for="inv-next-due">預計到期／更換日</label>
+          <input type="date" id="inv-next-due" class="form-input" value="${escapeHtml(existing?.nextDueDate || '')}" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="inv-reminder-days">提前提醒天數（天）</label>
+          <input type="number" id="inv-reminder-days" class="form-input" min="0" max="365" value="${existing?.reminderDays ?? DEFAULT_REMINDER_DAYS}" />
+        </div>
       </div>
 
       <div class="form-group">
@@ -669,38 +841,20 @@ function openInventoryFormSheet(existing) {
         updatePreviewImage();
       });
 
-      // Auto search product image
-      root.querySelector('#btn-auto-find-img')?.addEventListener('click', async (e) => {
-        const btn = e.currentTarget;
+      // Pick web product image (multi-source candidates with auto-recommended selection)
+      root.querySelector('#btn-auto-find-img')?.addEventListener('click', () => {
         const q = nameEl.value.trim();
-        if (!q) {
-          showToast('請先輸入商品名稱再自動找圖', 'danger');
-          nameEl.focus();
-          return;
-        }
-        const origHtml = btn.innerHTML;
-        btn.disabled = true;
-        btn.innerHTML = `<span class="spinner"></span> 搜尋中…`;
-        imgHintEl.textContent = '正在查詢 Open Beauty Facts / Open Food Facts / Wikimedia Commons…';
-        try {
-          const found = await searchProductImage(q);
-          if (found?.url) {
+        openWebImagePicker({
+          query: q,
+          title: '選擇網路圖片',
+          onSelect: (url, meta) => {
             dataUrlEl.value = '';
-            urlEl.value = found.url;
-            imgHintEl.textContent = `已從 ${found.source} 取得商品縮圖（若無法載入會自動防破圖）。`;
+            urlEl.value = url;
+            imgHintEl.textContent = `已套用網路圖片${meta?.source ? `（來源：${meta.source}）` : ''}，若無法載入會自動防破圖。`;
             updatePreviewImage();
-            showToast(`已從 ${found.source} 找到商品圖！`);
-          } else {
-            imgHintEl.textContent = '開放資料庫暫無此商品圖片，已保留莫蘭迪預設圖示，您也可手動上傳照片。';
-            showToast('開放資料庫未找到相符圖片，已維持預設圖示');
+            showToast(`已套用網路圖片${meta?.source ? `（${meta.source}）` : ''}`);
           }
-        } catch {
-          imgHintEl.textContent = '網路查詢暫時無法連線，已維持防破圖預設圖示。';
-          showToast('網路查詢失敗，已維持預設圖示');
-        } finally {
-          btn.disabled = false;
-          btn.innerHTML = origHtml;
-        }
+        });
       });
 
       // AI Packaging Recognition Handler
@@ -768,6 +922,7 @@ function openInventoryFormSheet(existing) {
 
         const saveNow = () => {
           try {
+            const reminderDaysRaw = root.querySelector('#inv-reminder-days')?.value;
             store.saveInventory({
               id: existing?.id,
               name,
@@ -781,6 +936,7 @@ function openInventoryFormSheet(existing) {
               openedDate: statusEl.value === 'in_use' ? openedEl.value || todayStr() : '',
               expiryDate: expiryEl.value || '',
               nextDueDate: nextDueEl.value || '',
+              reminderDays: reminderDaysRaw === '' ? DEFAULT_REMINDER_DAYS : Number(reminderDaysRaw),
               notes: root.querySelector('#inv-notes').value
             });
             closeModal();

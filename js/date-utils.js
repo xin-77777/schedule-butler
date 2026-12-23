@@ -178,3 +178,36 @@ export function formatTodayChinese() {
   const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
   return `${now.getFullYear()} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日（週${weekdays[now.getDay()]}）`;
 }
+
+/** 庫存品預設提前提醒天數 */
+export const DEFAULT_REMINDER_DAYS = 7;
+
+/**
+ * 計算庫存品的到期提醒狀態
+ * 使用中：以「預計到期/更換日」（PAO 與 EXP 取早者）為準；未拆封：以有效日期 EXP 為準
+ * @param {object} item
+ * @returns {{ dueDate: string, days: number|null, level: 'expired'|'soon'|'ok'|'none', reminderDays: number, basis: string }}
+ */
+export function getInventoryReminder(item) {
+  const reminderDays = Number.isFinite(Number(item?.reminderDays)) && item?.reminderDays !== ''
+    ? Math.max(0, Number(item.reminderDays))
+    : DEFAULT_REMINDER_DAYS;
+  if (!item) return { dueDate: '', days: null, level: 'none', reminderDays, basis: '' };
+
+  let dueDate = '';
+  let basis = '';
+  if (item.status === 'in_use') {
+    dueDate = item.nextDueDate || computeInventoryDueDate(item);
+    basis = '開封效期';
+  } else {
+    dueDate = item.expiryDate || '';
+    basis = '有效日期';
+  }
+  if (!dueDate) return { dueDate: '', days: null, level: 'none', reminderDays, basis };
+
+  const days = diffDays(dueDate);
+  let level = 'ok';
+  if (days < 0) level = 'expired';
+  else if (days <= reminderDays) level = 'soon';
+  return { dueDate, days, level, reminderDays, basis };
+}

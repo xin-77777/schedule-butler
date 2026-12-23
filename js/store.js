@@ -6,7 +6,9 @@ import {
   todayStr,
   addPeriod,
   addDaysOffset,
-  computeInventoryDueDate
+  computeInventoryDueDate,
+  getInventoryReminder,
+  DEFAULT_REMINDER_DAYS
 } from './date-utils.js';
 
 export const APP_VERSION = '1.2.0';
@@ -14,6 +16,8 @@ export const STORAGE_KEY = 'schedule_butler_data_v1';
 export const API_KEY_STORAGE = 'schedule_butler_gemini_key';
 export const THEME_STORAGE = 'schedule_butler_theme';
 export const FONT_SCALE_STORAGE = 'schedule_butler_font_scale';
+export const NOTIFY_ENABLED_STORAGE = 'schedule_butler_notify_enabled';
+export const NOTIFY_LAST_STORAGE = 'schedule_butler_notify_last';
 
 export const FONT_SCALE_OPTIONS = [
   { key: 'normal', label: '標準', shortLabel: 'A', percent: '100%' },
@@ -391,6 +395,20 @@ class AppStore {
     return nextOpt;
   }
 
+  getNotifyEnabled() {
+    return localStorage.getItem(NOTIFY_ENABLED_STORAGE) === '1';
+  }
+
+  setNotifyEnabled(enabled) {
+    if (enabled) {
+      localStorage.setItem(NOTIFY_ENABLED_STORAGE, '1');
+    } else {
+      localStorage.removeItem(NOTIFY_ENABLED_STORAGE);
+    }
+    this.emit();
+    return Boolean(enabled);
+  }
+
   getApiKey() {
     return (localStorage.getItem(API_KEY_STORAGE) || '').trim();
   }
@@ -504,7 +522,11 @@ class AppStore {
       priceTWD: Number(payload.priceTWD) || 0,
       priceUSD: Number(payload.priceUSD) || 0,
       storeName: (payload.storeName || '').trim(),
-      notes: (payload.notes || '').trim()
+      notes: (payload.notes || '').trim(),
+      reminderDays:
+        payload.reminderDays === '' || payload.reminderDays === undefined || payload.reminderDays === null
+          ? DEFAULT_REMINDER_DAYS
+          : Math.min(365, Math.max(0, Math.round(Number(payload.reminderDays) || 0)))
     };
 
     baseObj.nextDueDate = payload.nextDueDate || computeInventoryDueDate(baseObj);
@@ -541,6 +563,17 @@ class AppStore {
       const url = (item.imageUrl || '').trim();
       return !url || url.startsWith('data:image/svg+xml');
     });
+  }
+
+  /**
+   * 取得已過期／進入提醒期的庫存品（依剩餘天數由少到多排序）
+   * @returns {Array<{ item: object, reminder: ReturnType<typeof getInventoryReminder> }>}
+   */
+  getExpiryReminders() {
+    return this.data.inventory
+      .map((item) => ({ item, reminder: getInventoryReminder(item) }))
+      .filter(({ reminder }) => reminder.level === 'expired' || reminder.level === 'soon')
+      .sort((a, b) => a.reminder.days - b.reminder.days);
   }
 
   updateInventoryImage(id, imageUrl) {

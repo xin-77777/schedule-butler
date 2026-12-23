@@ -10,7 +10,14 @@
 
 import { store, APP_VERSION, FONT_SCALE_OPTIONS } from '../store.js';
 import { testGeminiConnection } from '../gemini-api.js';
-import { todayStr, formatCurrency } from '../date-utils.js';
+import { todayStr, formatCurrency, getInventoryReminder } from '../date-utils.js';
+import { downloadInventoryRemindersIcs } from '../ics-export.js';
+import {
+  isNotificationSupported,
+  getNotificationPermission,
+  enableExpiryNotifications,
+  sendTestExpiryNotification
+} from '../expiry-notify.js';
 import { escapeHtml } from '../image-utils.js';
 import { ICONS } from './icons.js';
 import { showToast, openConfirmDialog } from './modal.js';
@@ -19,11 +26,15 @@ import { startBatchImageFill, isBatchImageFillRunning } from './batch-image-fill
 export function renderSettingsView(container) {
   const isDark = store.getTheme() === 'dark';
   const fontScale = store.getFontScale();
+  const notifyEnabled = store.getNotifyEnabled();
+  const notifyPerm = getNotificationPermission();
+  const notifySupported = isNotificationSupported();
   const apiKey = store.getApiKey();
   const usage = store.getStorageUsage();
   const state = store.getState();
   const missingImgCount = store.getMissingImageInventoryItems().length;
   const batchRunning = isBatchImageFillRunning();
+  const expiringCount = store.getExpiryReminders().length;
 
   container.innerHTML = `
     <div class="view-enter" style="display:flex;flex-direction:column;gap:14px;">
@@ -90,6 +101,46 @@ export function renderSettingsView(container) {
               `
             ).join('')}
           </div>
+        </div>
+      </section>
+
+      <!-- Expiry Reminder Notification Settings -->
+      <section class="card" id="expiry-notify-settings-card" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="setting-row">
+          <div class="setting-info">
+            <h3>⏰ 日用庫存到期提醒通知</h3>
+            <p>
+              開啟後於每日開啟 App 時自動推播已過期／即將到期品項（目前提醒中：${expiringCount} 項）
+            </p>
+          </div>
+          <label class="switch" aria-label="開啟日用庫存到期提醒通知">
+            <input
+              type="checkbox"
+              id="settings-notify-toggle"
+              ${notifyEnabled && notifyPerm === 'granted' ? 'checked' : ''}
+              ${!notifySupported ? 'disabled' : ''}
+            />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+        <div class="form-hint">
+          通知權限狀態：<strong>${
+            !notifySupported
+              ? '此瀏覽器不支援系統通知'
+              : notifyPerm === 'granted'
+              ? '已授權'
+              : notifyPerm === 'denied'
+              ? '已封鎖（請至瀏覽器網站設定開啟）'
+              : '尚未授權（打開開關即可請求）'
+          }</strong>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary btn-sm" style="flex:1;" id="btn-test-expiry-notify" ${!notifySupported ? 'disabled' : ''}>
+            🔔 發送測試通知
+          </button>
+          <button type="button" class="btn btn-outline btn-sm" style="flex:1;" id="btn-export-all-inv-ics">
+            ${ICONS.calendarPlus} 匯出全部庫存提醒 .ics
+          </button>
         </div>
       </section>
 
@@ -225,6 +276,54 @@ export function renderSettingsView(container) {
         showToast(`字體大小已切換為：${opt.label}（${opt.percent}）`);
       }
     });
+  });
+
+  // Expiry reminder notification toggle
+  container.querySelector('#settings-notify-toggle')?.addEventListener('change', async (e) => {
+    const input = e.target;
+    if (input.checked) {
+      const res = await enableExpiryNotifications();
+      if (res.ok) {
+        showToast('已開啟日用庫存到期提醒通知！');
+      } else {
+        input.checked = false;
+        showToast(res.reason || '無法開啟通知', 'danger');
+      }
+    } else {
+      store.setNotifyEnabled(false);
+      showToast('已關閉系統通知（頁面提醒與 .ics 匯出仍可正常使用）');
+    }
+  });
+
+  // Test expiry notification
+  container.querySelector('#btn-test-expiry-notify')?.addEventListener('click', async () => {
+    if (getNotificationPermission() !== 'granted') {
+      const res = await enableExpiryNotifications();
+      if (!res.ok) {
+        showToast(res.reason || '請先允許通知權限', 'danger');
+        return;
+      }
+    }
+    const ok = await sendTestExpiryNotification();
+    showToast(ok ? '已發送測試通知！' : '無法發送系統通知，請確認瀏覽器通知設定');
+  });
+
+  // Export all inventory items with due dates to .ics
+  container.querySelector('#btn-export-all-inv-ics')?.addEventListener('click', () => {
+    const entries = store
+      .getState()
+      .inventory.map((item) => ({ item, reminder: getInventoryReminder(item) }))
+      .filter(({ reminder }) => Boolean(reminder.dueDate));
+    if (!entries.length) {
+      showToast('目前尚無設定效期或有效日期的庫存品項', 'danger');
+      return;
+    }
+    try {
+      downloadInventoryRemindersIcs(entries);
+      showToast(`已匯出 ${entries.length} 筆庫存到期提醒至行事曆（.ics）`);
+    } catch (err) {
+      showToast(err.message || '匯出失敗', 'danger');
+    }
   });
 
   // Toggle API key visibility

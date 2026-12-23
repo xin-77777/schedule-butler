@@ -1,5 +1,5 @@
 const CACHE_VERSION = 'v1.2.0';
-const CACHE_NAME = `schedule-butler-${CACHE_VERSION}-b3`;
+const CACHE_NAME = `schedule-butler-${CACHE_VERSION}-b4`;
 
 const CORE_ASSETS = [
   './',
@@ -19,8 +19,10 @@ const CORE_ASSETS = [
   './js/product-search.js',
   './js/gemini-api.js',
   './js/ics-export.js',
+  './js/expiry-notify.js',
   './js/ui/icons.js',
   './js/ui/modal.js',
+  './js/ui/image-picker.js',
   './js/ui/batch-image-fill.js',
   './js/ui/dashboard-view.js',
   './js/ui/schedule-view.js',
@@ -99,4 +101,17 @@ self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
   }
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ('focus' in client) return client.focus();
+      }
+      if (self.clients.openWindow) return self.clients.openWindow('./');
+      return undefined;
+    })
+  );
 });

@@ -1,7 +1,9 @@
 /**
- * 免 CORS 限制商品圖自動搜尋模組
- * 順序：Open Beauty Facts -> Open Food Facts -> Wikimedia Commons API
- * 支援外部 AbortSignal 即時中斷、中英文品牌關鍵字提取與圖片可載入驗證
+ * 免 CORS 限制商品圖多來源搜尋模組（v1.2.0-b4）
+ * 來源：Open Beauty Facts / Open Food Facts / Wikimedia Commons / 維基百科（中、英）/ Openverse
+ * - searchProductImageCandidates：回傳多張候選圖並依「品名相關度」排序，供圖片選擇器使用
+ * - searchProductImage：僅在最佳候選達到信心門檻時回傳（寧缺勿錯），供一鍵批次補圖使用
+ * 支援外部 AbortSignal 即時中斷與圖片可載入驗證
  */
 
 function createAbortError() {
@@ -10,7 +12,7 @@ function createAbortError() {
   return err;
 }
 
-async function fetchJsonWithTimeout(url, timeoutMs = 5500, externalSignal = null) {
+async function fetchJsonWithTimeout(url, timeoutMs = 6000, externalSignal = null) {
   if (externalSignal?.aborted) throw createAbortError();
 
   const controller = new AbortController();
@@ -35,75 +37,255 @@ async function fetchJsonWithTimeout(url, timeoutMs = 5500, externalSignal = null
   }
 }
 
-async function searchOpenProducts(baseDomain, query, signal) {
-  const url = `https://${baseDomain}/cgi/search.pl?search_terms=${encodeURIComponent(
-    query
-  )}&search_simple=1&action=process&json=1&page_size=6&fields=product_name,image_front_small_url,image_front_url,image_url`;
-  const data = await fetchJsonWithTimeout(url, 5500, signal);
-  const products = Array.isArray(data?.products) ? data.products : [];
-  for (const p of products) {
-    const img = p.image_front_small_url || p.image_front_url || p.image_url;
-    if (img && img.startsWith('http')) {
-      return {
-        url: img,
-        source: baseDomain.includes('beauty') ? 'Open Beauty Facts' : 'Open Food Facts',
-        title: p.product_name || query
-      };
+/* ---------------- 關鍵字解析與相關度評分 ---------------- */
+
+const LATIN_STOPWORDS = new Set([
+  'ml', 'mg', 'oz', 'spf', 'pa', 'set', 'refill', 'in', 'the', 'of', 'and', 'for', 'with',
+  'x', 'pcs', 'pc', 'new', 'jpg', 'jpeg', 'png', 'file', 'image', 'photo'
+]);
+
+// 通用的包裝描述詞，對比對沒有幫助
+const CJK_NOISE = /(超值|組合|雙入|大容量|補充|套組|限定|加大|贈品|入組|特惠|新品)/g;
+
+const TYPE_HINTS = [
+  ['精華', ['serum', 'essence', 'ampoule']],
+  ['安瓶', ['ampoule']],
+  ['乳液', ['lotion', 'emulsion']],
+  ['乳霜', ['cream']],
+  ['面霜', ['cream']],
+  ['化妝水', ['toner', 'skin']],
+  ['噴霧', ['mist', 'spray']],
+  ['棉片', ['pad']],
+  ['防曬', ['sun', 'spf']],
+  ['潔顏', ['cleans', 'foam', 'wash']],
+  ['洗面', ['cleans', 'foam', 'wash']],
+  ['慕斯', ['foam', 'mousse']],
+  ['痘痘貼', ['patch', 'pimple', 'acne']],
+  ['洗髮', ['shampoo']],
+  ['牙膏', ['toothpaste']],
+  ['牙刷', ['toothbrush']]
+];
+
+function cleanName(raw) {
+  return (raw || '')
+    .replace(/[（(][^）)]*[）)]/g, ' ')
+    .replace(/\d+(\.\d+)?\s*(ml|g|mg|l|oz|p|入|貼|組|瓶|片|包)/gi, ' ')
+    .replace(/[+*×x]\s*\d+/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getLatinTokens(text) {
+  return (text.match(/[A-Za-z][A-Za-z0-9'-]*/g) || [])
+    .map((t) => t.toLowerCase().replace(/'/g, ''))
+    .filter((t) => t.length >= 2 && !LATIN_STOPWORDS.has(t));
+}
+
+function getCjkBigrams(text) {
+  const runs = (text.replace(CJK_NOISE, ' ').match(/[\u3400-\u9fff]+/g) || []);
+  const grams = new Set();
+  for (const run of runs) {
+    if (run.length === 1) grams.add(run);
+    for (let i = 0; i < run.length - 1; i++) grams.add(run.slice(i, i + 2));
+  }
+  return grams;
+}
+
+/**
+ * 解析商品名稱，產生各來源適用的查詢字串與評分用關鍵字
+ * @param {string} rawName
+ */
+export function analyzeQuery(rawName) {
+  const query = (rawName || '').trim();
+  const cleaned = cleanName(query) || query;
+  const latin = getLatinTokens(cleaned);
+  const cjk = getCjkBigrams(cleaned);
+  const latinQuery = latin.slice(0, 4).join(' ');
+  const cjkCore = (cleaned.replace(CJK_NOISE, ' ').match(/[\u3400-\u9fff]+/g) || []).join(' ');
+  return {
+    raw: query,
+    cleaned,
+    latin,
+    cjk,
+    latinQuery,
+    zhQuery: [latin[0] || '', cjkCore].join(' ').trim() || cleaned
+  };
+}
+
+/**
+ * 相關度分數 0~1：拉丁品牌字（第一個字權重最高）+ 中文雙字詞重疊比例
+ * @param {ReturnType<typeof analyzeQuery>} info
+ * @param {string} title
+ */
+export function scoreCandidate(info, title) {
+  const t = (title || '').toLowerCase();
+  if (!t) return 0;
+  const titleLatin = new Set(getLatinTokens(t));
+  const titleCjk = getCjkBigrams(title || '');
+
+  let total = 0;
+  let got = 0;
+  info.latin.slice(0, 5).forEach((tok, idx) => {
+    const w = idx === 0 ? 4 : 2;
+    total += w;
+    if (titleLatin.has(tok) || (tok.length >= 4 && t.includes(tok))) got += w;
+  });
+
+  if (info.cjk.size > 0) {
+    const w = info.latin.length ? 3 : 6;
+    total += w;
+    let hit = 0;
+    info.cjk.forEach((g) => {
+      if (titleCjk.has(g)) hit += 1;
+    });
+    got += w * (hit / info.cjk.size);
+  }
+
+  if (total === 0) return 0;
+  let score = got / total;
+  // 品類詞中英對照加分（例：乳液 → lotion），讓同品牌中正確品項排在前面
+  for (const [zh, en] of TYPE_HINTS) {
+    if (info.raw.includes(zh) && en.some((w) => t.includes(w))) {
+      score = Math.min(1, score + 0.15);
+      break;
     }
   }
-  return null;
+  // 有品牌英文字但候選完全沒命中品牌，大幅降分（避免同類不同牌的錯圖）
+  if (info.latin.length && !(titleLatin.has(info.latin[0]) || t.includes(info.latin[0]))) {
+    score *= 0.45;
+  }
+  return Math.round(score * 100) / 100;
+}
+
+/* ---------------- 各資料來源 ---------------- */
+
+async function searchOpenProducts(baseDomain, query, signal) {
+  if (!query) return [];
+  const url = `https://${baseDomain}/cgi/search.pl?search_terms=${encodeURIComponent(
+    query
+  )}&search_simple=1&action=process&json=1&page_size=10&fields=product_name,brands,image_front_small_url,image_front_url,image_url`;
+  const data = await fetchJsonWithTimeout(url, 6500, signal);
+  const products = Array.isArray(data?.products) ? data.products : [];
+  const source = baseDomain.includes('beauty') ? 'Open Beauty Facts' : 'Open Food Facts';
+  return products
+    .map((p) => ({
+      url: p.image_front_url || p.image_front_small_url || p.image_url || '',
+      thumb: p.image_front_small_url || p.image_front_url || p.image_url || '',
+      source,
+      title: [p.brands, p.product_name].filter(Boolean).join(' ') || query
+    }))
+    .filter((c) => c.url.startsWith('http'));
 }
 
 async function searchWikimediaCommons(query, signal) {
+  if (!query) return [];
   const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
     query
-  )}&gsrlimit=6&prop=imageinfo&iiprop=url|mime&iiurlwidth=480&format=json&origin=*`;
-  const data = await fetchJsonWithTimeout(url, 5500, signal);
+  )}&gsrlimit=10&prop=imageinfo&iiprop=url|mime&iiurlwidth=480&format=json&origin=*`;
+  const data = await fetchJsonWithTimeout(url, 6000, signal);
   const pages = data?.query?.pages ? Object.values(data.query.pages) : [];
-  for (const page of pages) {
-    const info = page?.imageinfo?.[0];
-    if (!info) continue;
-    const mime = info.mime || '';
-    if (!mime.startsWith('image/') || mime.includes('svg')) continue;
-    const img = info.thumburl || info.url;
-    if (img && img.startsWith('http')) {
+  return pages
+    .map((page) => {
+      const info = page?.imageinfo?.[0];
+      const mime = info?.mime || '';
+      if (!info || !mime.startsWith('image/') || mime.includes('svg')) return null;
+      const img = info.thumburl || info.url;
       return {
         url: img,
+        thumb: img,
         source: 'Wikimedia Commons',
-        title: page.title || query
+        title: (page.title || '').replace(/^File:/i, '').replace(/\.[a-z]+$/i, '').replace(/[_-]/g, ' ')
       };
-    }
-  }
-  return null;
+    })
+    .filter((c) => c && c.url?.startsWith('http'));
 }
 
-function buildSearchCandidates(rawName) {
-  const query = (rawName || '').trim();
+async function searchWikipedia(lang, query, signal) {
   if (!query) return [];
+  const url = `https://${lang}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+    query
+  )}&gsrlimit=6&prop=pageimages&piprop=thumbnail&pithumbsize=480&format=json&origin=*`;
+  const data = await fetchJsonWithTimeout(url, 6000, signal);
+  const pages = data?.query?.pages ? Object.values(data.query.pages) : [];
+  return pages
+    .filter((p) => p?.thumbnail?.source && !/\.svg/i.test(p.thumbnail.source))
+    .map((p) => ({
+      url: p.thumbnail.source,
+      thumb: p.thumbnail.source,
+      source: lang === 'zh' ? '中文維基百科' : 'Wikipedia',
+      title: p.title || query
+    }));
+}
 
-  const cleaned = query
-    .replace(/[（(][^）)]*[）)]/g, ' ')
-    .replace(/\b\d+\s*(ml|g|mg|l|oz|p|入|貼|組|瓶)\b/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+async function searchOpenverse(query, signal) {
+  if (!query) return [];
+  const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page_size=12&mature=false`;
+  const data = await fetchJsonWithTimeout(url, 7000, signal);
+  const results = Array.isArray(data?.results) ? data.results : [];
+  return results
+    .map((r) => ({
+      url: r.url || r.thumbnail || '',
+      thumb: r.thumbnail || r.url || '',
+      source: 'Openverse',
+      title: [r.title, ...(Array.isArray(r.tags) ? r.tags.slice(0, 6).map((t) => t.name) : [])].join(' ')
+    }))
+    .filter((c) => c.url.startsWith('http') && !/\.svg/i.test(c.url));
+}
 
-  const candidates = [];
-  if (cleaned) candidates.push(cleaned);
-  else candidates.push(query);
+/**
+ * 多來源搜尋候選商品圖，依相關度由高至低排序
+ * @param {string} rawName
+ * @param {{ signal?: AbortSignal, limit?: number, sequential?: boolean }} options
+ * @returns {Promise<Array<{url:string, thumb:string, source:string, title:string, score:number}>>}
+ */
+export async function searchProductImageCandidates(rawName, { signal = null, limit = 18, sequential = false } = {}) {
+  if (signal?.aborted) throw createAbortError();
+  const info = analyzeQuery(rawName);
+  if (!info.cleaned) return [];
 
-  // Extract Latin brand / product model keywords for international databases (e.g. Torriden Dive In, ILLIYOON, SKIN1004)
-  const latinTokens = (cleaned || query)
-    .match(/[A-Za-z][A-Za-z0-9-]{1,}/g)
-    ?.filter((tok) => !/^(ml|mg|oz|spf|pa|set|refill)$/i.test(tok));
+  const runners = buildSourceTasksWithSignal(info, signal);
 
-  if (latinTokens && latinTokens.length > 0) {
-    const latinQuery = latinTokens.slice(0, 3).join(' ').trim();
-    if (latinQuery.length >= 3 && !candidates.includes(latinQuery)) {
-      candidates.push(latinQuery);
+  let lists = [];
+  if (sequential) {
+    for (const run of runners) {
+      if (signal?.aborted) throw createAbortError();
+      try {
+        lists.push(await run());
+      } catch (err) {
+        if (err?.name === 'AbortError' || signal?.aborted) throw createAbortError();
+        lists.push([]);
+      }
     }
+  } else {
+    const settled = await Promise.allSettled(runners.map((run) => run()));
+    if (signal?.aborted) throw createAbortError();
+    lists = settled.map((s) => (s.status === 'fulfilled' ? s.value : []));
   }
 
-  return candidates.slice(0, 2);
+  const seen = new Set();
+  const merged = [];
+  for (const list of lists) {
+    for (const c of list) {
+      if (!c?.url || seen.has(c.url)) continue;
+      seen.add(c.url);
+      merged.push({ ...c, score: scoreCandidate(info, c.title) });
+    }
+  }
+  merged.sort((a, b) => b.score - a.score);
+  return merged.slice(0, limit);
+}
+
+function buildSourceTasksWithSignal(info, signal) {
+  const primary = info.latinQuery || info.cleaned;
+  const runners = [
+    () => searchOpenProducts('world.openbeautyfacts.org', primary, signal),
+    () => searchOpenProducts('world.openfoodfacts.org', primary, signal),
+    () => searchWikimediaCommons(primary, signal),
+    () => searchOpenverse(primary, signal)
+  ];
+  if (info.cjk.size) runners.push(() => searchWikipedia('zh', info.zhQuery, signal));
+  if (info.latinQuery) runners.push(() => searchWikipedia('en', info.latinQuery, signal));
+  return runners;
 }
 
 /**
@@ -158,41 +340,22 @@ export function verifyImageLoadable(url, timeoutMs = 4500, signal = null) {
   });
 }
 
+/** 批次自動補圖的最低信心門檻（寧缺勿錯） */
+export const AUTO_IMAGE_MIN_SCORE = 0.6;
+
 /**
- * 依據商品名稱自動上網搜尋商品縮圖
+ * 依據商品名稱自動搜尋「高信心」商品縮圖；相關度不足時回傳 null（維持預設圖示）
  * @param {string} rawName
- * @param {{ signal?: AbortSignal }} options
- * @returns {Promise<{ url: string, source: string, title: string } | null>}
+ * @param {{ signal?: AbortSignal, minScore?: number }} options
+ * @returns {Promise<{ url: string, source: string, title: string, score: number } | null>}
  */
-export async function searchProductImage(rawName, { signal = null } = {}) {
-  if (signal?.aborted) throw createAbortError();
-  const candidates = buildSearchCandidates(rawName);
-  if (!candidates.length) return null;
-
-  for (const q of candidates) {
+export async function searchProductImage(rawName, { signal = null, minScore = AUTO_IMAGE_MIN_SCORE } = {}) {
+  const list = await searchProductImageCandidates(rawName, { signal, limit: 8, sequential: true });
+  const confident = list.filter((c) => c.score >= minScore);
+  // 依分數順序找出第一張實際可載入的圖片
+  for (const c of confident.slice(0, 3)) {
     if (signal?.aborted) throw createAbortError();
-
-    try {
-      const beauty = await searchOpenProducts('world.openbeautyfacts.org', q, signal);
-      if (beauty) return beauty;
-    } catch (err) {
-      if (err?.name === 'AbortError' || signal?.aborted) throw createAbortError();
-    }
-
-    try {
-      const food = await searchOpenProducts('world.openfoodfacts.org', q, signal);
-      if (food) return food;
-    } catch (err) {
-      if (err?.name === 'AbortError' || signal?.aborted) throw createAbortError();
-    }
-
-    try {
-      const wiki = await searchWikimediaCommons(q, signal);
-      if (wiki) return wiki;
-    } catch (err) {
-      if (err?.name === 'AbortError' || signal?.aborted) throw createAbortError();
-    }
+    if (await verifyImageLoadable(c.url, 4500, signal)) return c;
   }
-
   return null;
 }

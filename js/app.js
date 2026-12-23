@@ -4,7 +4,8 @@
  */
 
 import { store, APP_VERSION, FONT_SCALE_OPTIONS } from './store.js';
-import { diffDays } from './date-utils.js';
+import { diffDays, getInventoryReminder } from './date-utils.js';
+import { checkAndNotify } from './expiry-notify.js';
 import { ICONS } from './ui/icons.js';
 import { showToast } from './ui/modal.js';
 import { renderDashboardView } from './ui/dashboard-view.js';
@@ -72,9 +73,8 @@ function updateDashboardAlertDot() {
       return d !== null && d < 0;
     }) ||
     state.inventory.some((i) => {
-      if (i.status !== 'in_use' || !i.nextDueDate) return false;
-      const d = diffDays(i.nextDueDate);
-      return d !== null && d < 0;
+      const rem = getInventoryReminder(i);
+      return rem.level === 'expired';
     });
   dot.classList.toggle('hidden', !hasOverdue);
 }
@@ -202,6 +202,16 @@ function bootstrap() {
 
   navigateTab('dashboard');
   registerServiceWorker();
+
+  // 檢查並發送每日庫存到期提醒通知（僅在已開啟通知時觸發）
+  setTimeout(() => {
+    checkAndNotify().catch(() => {});
+  }, 800);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      checkAndNotify().catch(() => {});
+    }
+  });
 }
 
 bootstrap();

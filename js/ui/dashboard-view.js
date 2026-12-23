@@ -10,6 +10,7 @@
 import { store, SERUM_MAX_ACTIVE } from '../store.js';
 import {
   diffDays,
+  getInventoryReminder,
   formatDueLabel,
   formatCurrency,
   calculateSpending,
@@ -24,7 +25,7 @@ export function renderDashboardView(container, { onOpenReceiptScanner, onNavigat
   const activeSerums = store.getActiveSerums();
   const spending = calculateSpending(state.history);
 
-  // Collect due items across schedules and active inventory items
+  // Collect due items across schedules and inventory items (honoring per-item reminderDays)
   const overdueItems = [];
   const soonItems = [];
 
@@ -45,23 +46,20 @@ export function renderDashboardView(container, { onOpenReceiptScanner, onNavigat
   }
 
   for (const inv of state.inventory) {
-    if (!inv.nextDueDate) continue;
-    // Unopened items only alert if EXP is already expired or within 7 days
-    if (inv.status !== 'in_use' && !inv.expiryDate) continue;
-    const days = diffDays(inv.nextDueDate);
-    if (days === null) continue;
+    const rem = getInventoryReminder(inv);
+    if (rem.level !== 'expired' && rem.level !== 'soon') continue;
     const entry = {
       type: 'inventory',
       id: inv.id,
       name: inv.name,
       category: inv.category,
-      dueDate: inv.nextDueDate,
-      days,
+      dueDate: rem.dueDate,
+      days: rem.days,
       stock: inv.stock,
-      subLabel: `${inv.category}・庫存 ${inv.stock}・${inv.nextDueDate}`
+      subLabel: `${inv.category}・${rem.basis} ${rem.dueDate}・庫存 ${inv.stock}`
     };
-    if (days < 0) overdueItems.push(entry);
-    else if (days <= 7) soonItems.push(entry);
+    if (rem.level === 'expired') overdueItems.push(entry);
+    else soonItems.push(entry);
   }
 
   overdueItems.sort((a, b) => a.days - b.days);
@@ -197,19 +195,19 @@ export function renderDashboardView(container, { onOpenReceiptScanner, onNavigat
         }
       </section>
 
-      <!-- Upcoming 7 Days Alerts (Yellow Light) -->
-      <section aria-label="7天內即將到期項目">
+      <!-- Upcoming Alerts (Yellow Light) -->
+      <section aria-label="即將到期提醒項目">
         <div class="section-head">
           <h2 class="section-title">
             <span class="status-light yellow"></span>
-            7 天內即將到期
+            即將到期提醒
           </h2>
           <span class="section-count warning">${soonItems.length}</span>
         </div>
         ${
           soonItems.length
             ? `<div class="alert-list">${soonItems.map((it) => renderAlertCard(it, 'yellow', 'badge-warning')).join('')}</div>`
-            : `<div class="empty-state">未來 7 天內暫無到期項目</div>`
+            : `<div class="empty-state">近期暫無即將到期項目</div>`
         }
       </section>
 
