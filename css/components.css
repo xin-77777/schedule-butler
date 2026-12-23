@@ -1323,3 +1323,134 @@
   align-items: center;
   gap: 6px;
 }
+
+/* ==========================================================================
+   Batch Auto-Fill Product Images (Pill Button & Sticky Progress Banner)
+   ========================================================================== */
+
+.inv-utility-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.batch-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-sage-soft);
+  color: var(--sage-deep);
+  border: 1px solid rgba(108, 142, 120, 0.28);
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color var(--duration-fast) var(--ease-out),
+              transform var(--duration-fast) var(--ease-out),
+              opacity var(--duration-fast) var(--ease-out);
+}
+
+.batch-pill-btn:hover:not(:disabled) {
+  background: rgba(108, 142, 120, 0.24);
+}
+
+.batch-pill-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.batch-pill-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.batch-pill-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--sage-primary);
+  color: var(--text-on-primary);
+  font-size: 0.68rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-progress-root {
+  position: sticky;
+  top: calc(var(--header-height) + var(--safe-top));
+  z-index: 28;
+  padding: 10px 16px 0;
+  background: linear-gradient(to bottom, var(--bg-canvas) 82%, transparent);
+}
+
+.batch-progress-banner {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 11px 13px;
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: fadeSlideUp 180ms var(--ease-out);
+}
+
+.batch-progress-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.batch-progress-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.batch-spinner {
+  width: 14px;
+  height: 14px;
+  color: var(--sage-primary);
+  flex-shrink: 0;
+}
+
+.batch-progress-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.batch-abort-btn {
+  min-height: 28px;
+  padding: 0 11px;
+  font-size: 0.74rem;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.batch-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+

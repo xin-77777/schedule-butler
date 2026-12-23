@@ -504,6 +504,21 @@ class AppStore {
     this.save();
   }
 
+  getMissingImageInventoryItems() {
+    return this.data.inventory.filter((item) => {
+      const url = (item.imageUrl || '').trim();
+      return !url || url.startsWith('data:image/svg+xml');
+    });
+  }
+
+  updateInventoryImage(id, imageUrl) {
+    const item = this.data.inventory.find((i) => i.id === id);
+    if (!item) return null;
+    item.imageUrl = (imageUrl || '').trim();
+    this.save();
+    return item;
+  }
+
   restockInventory(id, qty = 1, { amount = 0, storeName = '', receiptImage = '', date = todayStr(), notes = '', logHistory = false } = {}) {
     const item = this.data.inventory.find((i) => i.id === id);
     if (!item) return null;

@@ -1,5 +1,5 @@
 const CACHE_VERSION = 'v1.2.0';
-const CACHE_NAME = `schedule-butler-${CACHE_VERSION}`;
+const CACHE_NAME = `schedule-butler-${CACHE_VERSION}-b2`;
 
 const CORE_ASSETS = [
   './',
@@ -21,6 +21,7 @@ const CORE_ASSETS = [
   './js/ics-export.js',
   './js/ui/icons.js',
   './js/ui/modal.js',
+  './js/ui/batch-image-fill.js',
   './js/ui/dashboard-view.js',
   './js/ui/schedule-view.js',
   './js/ui/inventory-view.js',

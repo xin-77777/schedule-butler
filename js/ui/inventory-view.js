@@ -34,6 +34,7 @@ import {
   openHistoryTimelineDrawer,
   openLightbox
 } from './modal.js';
+import { startBatchImageFill, isBatchImageFillRunning } from './batch-image-fill.js';
 
 let activeCategory = '全部';
 let activeStatusFilter = 'all'; // 'all' | 'in_use' | 'unopened' | 'low'
@@ -43,6 +44,8 @@ export function renderInventoryView(container) {
   const state = store.getState();
   const categories = ['全部', ...INVENTORY_CATEGORIES];
   const activeSerums = store.getActiveSerums();
+  const missingImgCount = store.getMissingImageInventoryItems().length;
+  const batchRunning = isBatchImageFillRunning();
 
   const filtered = state.inventory.filter((item) => {
     if (activeCategory !== '全部' && item.category !== activeCategory) return false;
@@ -87,6 +90,23 @@ export function renderInventoryView(container) {
         </button>
       </div>
 
+      <!-- Quick Utility Row: Batch Fill Pill + Serum Indicator -->
+      <div class="inv-utility-row">
+        <button
+          type="button"
+          class="batch-pill-btn"
+          id="btn-batch-fill-images"
+          title="為所有尚未設定圖片的商品自動搜尋公開縮圖"
+          ${batchRunning ? 'disabled' : ''}
+        >
+          <span>✨ ${batchRunning ? '補圖中…' : '批次補圖'}</span>
+          ${!batchRunning && missingImgCount > 0 ? `<span class="batch-pill-count">${missingImgCount}</span>` : ''}
+        </button>
+        <span class="badge ${activeSerums.length >= SERUM_MAX_ACTIVE ? 'badge-warning' : 'badge-sage'}">
+          精華液服役 ${activeSerums.length}/${SERUM_MAX_ACTIVE}
+        </span>
+      </div>
+
       <!-- Category Chips -->
       <div class="chip-scroll" role="tablist" aria-label="庫存分類篩選">
         ${categories
@@ -102,30 +122,25 @@ export function renderInventoryView(container) {
           .join('')}
       </div>
 
-      <!-- Status Sub-filter + Serum indicator -->
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          ${[
-            ['all', '全部'],
-            ['in_use', '使用中'],
-            ['unopened', '未拆封'],
-            ['low', '低庫存']
-          ]
-            .map(
-              ([key, label]) => `
-                <button
-                  type="button"
-                  class="badge ${activeStatusFilter === key ? 'badge-sage' : 'badge-neutral'}"
-                  style="cursor:pointer;border:none;"
-                  data-inv-status="${key}"
-                >${label}</button>
-              `
-            )
-            .join('')}
-        </div>
-        <span class="badge ${activeSerums.length >= SERUM_MAX_ACTIVE ? 'badge-warning' : 'badge-sage'}">
-          精華液服役 ${activeSerums.length}/${SERUM_MAX_ACTIVE}
-        </span>
+      <!-- Status Sub-filter -->
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        ${[
+          ['all', '全部'],
+          ['in_use', '使用中'],
+          ['unopened', '未拆封'],
+          ['low', '低庫存']
+        ]
+          .map(
+            ([key, label]) => `
+              <button
+                type="button"
+                class="badge ${activeStatusFilter === key ? 'badge-sage' : 'badge-neutral'}"
+                style="cursor:pointer;border:none;"
+                data-inv-status="${key}"
+              >${label}</button>
+            `
+          )
+          .join('')}
       </div>
 
       <!-- Inventory Card List -->
@@ -174,13 +189,17 @@ export function renderInventoryView(container) {
     });
   });
 
-  // Bind add & receipt scanner
+  // Bind add, receipt scanner & batch image fill
   container.querySelector('#btn-add-inventory')?.addEventListener('click', () => {
     openInventoryFormSheet(null);
   });
 
   container.querySelector('#btn-inv-receipt')?.addEventListener('click', () => {
     openReceiptScannerModal();
+  });
+
+  container.querySelector('#btn-batch-fill-images')?.addEventListener('click', () => {
+    startBatchImageFill();
   });
 
   // Bind card actions

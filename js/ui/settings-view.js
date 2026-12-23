@@ -14,12 +14,15 @@ import { todayStr, formatCurrency } from '../date-utils.js';
 import { escapeHtml } from '../image-utils.js';
 import { ICONS } from './icons.js';
 import { showToast, openConfirmDialog } from './modal.js';
+import { startBatchImageFill, isBatchImageFillRunning } from './batch-image-fill.js';
 
 export function renderSettingsView(container) {
   const isDark = store.getTheme() === 'dark';
   const apiKey = store.getApiKey();
   const usage = store.getStorageUsage();
   const state = store.getState();
+  const missingImgCount = store.getMissingImageInventoryItems().length;
+  const batchRunning = isBatchImageFillRunning();
 
   container.innerHTML = `
     <div class="view-enter" style="display:flex;flex-direction:column;gap:14px;">
@@ -157,6 +160,20 @@ export function renderSettingsView(container) {
           當網站發佈新版本時，可點擊下方按鈕清除 Service Worker 介面快取並重新載入；您的所有個人紀錄、歷史時間軸、發票縮圖與庫存資料皆會<strong>完整保留</strong>。
         </p>
         <div style="display:flex;flex-direction:column;gap:8px;">
+          <button
+            type="button"
+            class="btn btn-secondary btn-block"
+            id="btn-settings-batch-fill-images"
+            ${batchRunning ? 'disabled' : ''}
+          >
+            ✨ ${
+              batchRunning
+                ? '正在執行批次補圖…'
+                : missingImgCount > 0
+                ? `幫缺圖商品一鍵補圖（目前缺 ${missingImgCount} 項）`
+                : '幫缺圖商品一鍵補圖（皆已有圖）'
+            }
+          </button>
           <button type="button" class="btn btn-secondary btn-block" id="btn-clear-sw-cache">
             ${ICONS.refresh} 檢查並更新介面（清除快取）
           </button>
@@ -315,6 +332,11 @@ export function renderSettingsView(container) {
     } catch (err) {
       showToast(err.message || '載入範本失敗', 'danger');
     }
+  });
+
+  // Batch auto-fill missing product images
+  container.querySelector('#btn-settings-batch-fill-images')?.addEventListener('click', () => {
+    startBatchImageFill();
   });
 
   // Clear Service Worker caches WITHOUT touching localStorage
