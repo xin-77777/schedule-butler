@@ -10,7 +10,6 @@
 
 import { store, APP_VERSION, FONT_SCALE_OPTIONS } from '../store.js';
 import { testGeminiConnection } from '../gemini-api.js';
-import { testGoogleSearchConnection } from '../product-search.js';
 import { todayStr, formatCurrency, getInventoryReminder } from '../date-utils.js';
 import { downloadInventoryRemindersIcs } from '../ics-export.js';
 import {
@@ -31,7 +30,6 @@ export function renderSettingsView(container) {
   const notifyPerm = getNotificationPermission();
   const notifySupported = isNotificationSupported();
   const apiKey = store.getApiKey();
-  const gsearch = store.getGoogleSearchConfig();
   const usage = store.getStorageUsage();
   const state = store.getState();
   const missingImgCount = store.getMissingImageInventoryItems().length;
@@ -189,64 +187,6 @@ export function renderSettingsView(container) {
         </div>
       </section>
 
-      <!-- Google Custom Search Image Settings -->
-      <section class="card" id="gsearch-settings-card">
-        <div class="section-head" style="margin-bottom:8px;">
-          <h3 class="section-title">${ICONS.search} Google 圖片搜尋設定（選填）</h3>
-          <span class="badge ${gsearch.configured ? 'badge-success' : 'badge-neutral'}" id="gsearch-status">
-            ${gsearch.configured ? '已設定' : '尚未設定'}
-          </span>
-        </div>
-        <p class="form-hint" style="margin-bottom:10px;">
-          設定後，「🌐 選擇網路圖片」與「✨ 批次補圖」會直接顯示 <strong>Google 台灣圖片搜尋</strong> 結果（包含 momo、PChome、蝦皮、康是美等台灣網購商品照）。金鑰僅儲存在本機 <code>localStorage</code>。
-        </p>
-
-        <div class="form-group">
-          <label class="form-label" for="gsearch-api-key-input">
-            <span>Google API Key</span>
-            <button type="button" class="btn btn-ghost btn-sm" style="min-height:24px;padding:0 6px;font-size:0.74rem;" id="btn-toggle-gsearch-vis">顯示／隱藏</button>
-          </label>
-          <input
-            type="password"
-            id="gsearch-api-key-input"
-            class="form-input"
-            placeholder="貼上已啟用 Custom Search API 的 AIza... 金鑰"
-            value="${escapeHtml(gsearch.apiKey)}"
-            autocomplete="off"
-          />
-        </div>
-
-        <div class="form-group" style="margin-top:10px;">
-          <label class="form-label" for="gsearch-cx-input">
-            <span>搜尋引擎 ID（CX）</span>
-          </label>
-          <input
-            type="text"
-            id="gsearch-cx-input"
-            class="form-input"
-            placeholder="例如：a1b2c3d4e5f6g7h8i"
-            value="${escapeHtml(gsearch.cx)}"
-            autocomplete="off"
-          />
-        </div>
-
-        <div style="display:flex;gap:8px;margin-top:10px;">
-          <button type="button" class="btn btn-primary btn-sm" style="flex:1;" id="btn-save-gsearch">
-            ${ICONS.check} 儲存設定
-          </button>
-          <button type="button" class="btn btn-secondary btn-sm" style="flex:1;" id="btn-test-gsearch">
-            ${ICONS.search} 測試連線
-          </button>
-        </div>
-        <div id="gsearch-test-result" class="form-hint" style="margin-top:8px;"></div>
-
-        <div style="margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--bg-sage-tint);font-size:0.76rem;color:var(--text-secondary);line-height:1.55;">
-          <strong>如何申請？（每日免費 100 次查詢）</strong><br/>
-          1. 前往 <strong>programmablesearchengine.google.com</strong> 新增搜尋引擎，開啟「搜尋整個網路」與「圖片搜尋」，複製 <strong>搜尋引擎 ID（CX）</strong>。<br/>
-          2. 前往 Google Cloud Console 啟用 <strong>Custom Search API</strong> 並建立 API Key 貼上即可。
-        </div>
-      </section>
-
       <!-- JSON Backup, Restore & Skincare Template -->
       <section class="card" id="backup-settings-card">
         <h3 class="section-title" style="margin-bottom:8px;">${ICONS.download} JSON 資料備份與匯入</h3>
@@ -256,7 +196,7 @@ export function renderSettingsView(container) {
 
         <label class="checkbox-row" style="margin-bottom:12px;">
           <input type="checkbox" id="chk-exclude-api-key" checked />
-          <span>匯出時排除 API Key（Gemini 與 Google 搜尋金鑰，建議勾選）</span>
+          <span>匯出時排除 Gemini API Key（建議勾選，避免金鑰外洩）</span>
         </label>
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
@@ -426,60 +366,6 @@ export function renderSettingsView(container) {
       resultEl.style.color = 'var(--danger-text)';
       resultEl.textContent = `連線失敗：${err.message}`;
       showToast('API 連線測試失敗', 'danger');
-    } finally {
-      btn.disabled = false;
-      btn.innerHTML = orig;
-    }
-  });
-
-  // Google Custom Search Settings
-  const gsearchKeyInput = container.querySelector('#gsearch-api-key-input');
-  const gsearchCxInput = container.querySelector('#gsearch-cx-input');
-
-  container.querySelector('#btn-toggle-gsearch-vis')?.addEventListener('click', () => {
-    if (!gsearchKeyInput) return;
-    gsearchKeyInput.type = gsearchKeyInput.type === 'password' ? 'text' : 'password';
-  });
-
-  container.querySelector('#btn-save-gsearch')?.addEventListener('click', () => {
-    const apiKeyVal = gsearchKeyInput?.value.trim() || '';
-    const cxVal = gsearchCxInput?.value.trim() || '';
-    store.setGoogleSearchConfig({ apiKey: apiKeyVal, cx: cxVal });
-    if (apiKeyVal && cxVal) {
-      showToast('Google 圖片搜尋設定已儲存至本機！');
-    } else if (!apiKeyVal && !cxVal) {
-      showToast('已清除 Google 圖片搜尋設定');
-    } else {
-      showToast('已儲存（需同時填入 API Key 與 CX 才會啟用 Google 圖片搜尋）');
-    }
-  });
-
-  container.querySelector('#btn-test-gsearch')?.addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    const resultEl = container.querySelector('#gsearch-test-result');
-    const apiKeyVal = gsearchKeyInput?.value.trim() || store.getGoogleSearchConfig().apiKey;
-    const cxVal = gsearchCxInput?.value.trim() || store.getGoogleSearchConfig().cx;
-    if (!apiKeyVal || !cxVal) {
-      resultEl.style.color = 'var(--danger-text)';
-      resultEl.textContent = '請同時填入 Google API Key 與搜尋引擎 ID（CX）再測試連線。';
-      showToast('請填入 Google API Key 與 CX', 'danger');
-      return;
-    }
-    store.setGoogleSearchConfig({ apiKey: apiKeyVal, cx: cxVal });
-    const orig = btn.innerHTML;
-    btn.disabled = true;
-    btn.innerHTML = `<span class="spinner"></span> 測試中…`;
-    resultEl.style.color = 'var(--text-secondary)';
-    resultEl.textContent = '正在連線至 Google Custom Search API 測試圖片搜尋…';
-    try {
-      const res = await testGoogleSearchConnection({ apiKey: apiKeyVal, cx: cxVal });
-      resultEl.style.color = 'var(--success-text)';
-      resultEl.textContent = `連線成功！已取得 Google 圖片結果（範例：${res.sampleTitle}）`;
-      showToast('Google 圖片搜尋連線成功！');
-    } catch (err) {
-      resultEl.style.color = 'var(--danger-text)';
-      resultEl.textContent = `連線失敗：${err.message}`;
-      showToast('Google 圖片搜尋測試失敗', 'danger');
     } finally {
       btn.disabled = false;
       btn.innerHTML = orig;

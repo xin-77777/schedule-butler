@@ -1,17 +1,73 @@
 /**
- * 多來源網路商品圖片選擇器彈窗
- * - 支援 Google Custom Search 圖片搜尋（已設定 API Key 與 CX 時優先顯示 Google 台灣結果，含台灣網購平台圖片）
- * - 支援「僅 Google 圖片」／「全部來源」切換
- * - 支援自訂關鍵字重新搜尋（例如輸入英文品牌名或簡短品名）
- * - 自動依相關度排序並預選最高分候選（標示「推薦」）
- * - 自動過濾／隱藏載入失敗的圖片，點選即可套用
+ * 網路商品圖片選擇器彈窗（方案 A：快速外部找圖 ＋ 一鍵貼上圖片／網址並自動壓縮轉存本機 ＋ 開放圖庫候選）
+ * - 快捷外部搜尋按鈕：Google 圖片、momo、PChome、蝦皮、康是美、屈臣氏（自動帶入當前商品關鍵字）
+ * - 「📋 貼上圖片／網址」：支援剪貼簿圖片直接壓縮（≤1024px JPEG 0.8 存本機，離線不破圖）或貼上圖片網址，
+ *   若瀏覽器阻擋剪貼簿權限則自動展開手動貼上框，亦支援相簿選圖與 Ctrl/Cmd+V 貼上
+ * - 下方保留開放圖庫候選清單（自動依相關度排序並預選「推薦」首圖，自動隱藏載入失敗的破圖）
  */
 
-import { store } from '../store.js';
-import { searchProductImageCandidates } from '../product-search.js';
-import { escapeHtml } from '../image-utils.js';
+import { searchProductImageCandidates, verifyImageLoadable } from '../product-search.js';
+import { compressImageFile, escapeHtml } from '../image-utils.js';
 import { ICONS } from './icons.js';
 import { showToast } from './modal.js';
+
+const EXTERNAL_SEARCH_PROVIDERS = [
+  {
+    id: 'google',
+    label: '🔍 Google 圖片',
+    buildUrl: (q) => `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(q)}`
+  },
+  {
+    id: 'momo',
+    label: '🛍️ momo',
+    buildUrl: (q) => `https://m.momoshop.com.tw/search.momo?searchKeyword=${encodeURIComponent(q)}`
+  },
+  {
+    id: 'pchome',
+    label: '📦 PChome',
+    buildUrl: (q) => `https://24h.pchome.com.tw/search/?q=${encodeURIComponent(q)}`
+  },
+  {
+    id: 'shopee',
+    label: '🧡 蝦皮',
+    buildUrl: (q) => `https://shopee.tw/search?keyword=${encodeURIComponent(q)}`
+  },
+  {
+    id: 'cosmed',
+    label: '💊 康是美',
+    buildUrl: (q) => `https://shop.cosmed.com.tw/v2/Search?q=${encodeURIComponent(q)}`
+  },
+  {
+    id: 'watsons',
+    label: '💚 屈臣氏',
+    buildUrl: (q) => `https://www.watsons.com.tw/search?text=${encodeURIComponent(q)}`
+  }
+];
+
+function extractHttpUrl(text) {
+  const trimmed = (text || '').trim();
+  if (!trimmed) return '';
+  if (/^data:image\//i.test(trimmed)) return trimmed;
+  const match = trimmed.match(/https?:\/\/[^\s"'<>]+/i);
+  return match ? match[0] : '';
+}
+
+async function tryFetchAndCompressUrl(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(url, { mode: 'cors', signal: controller.signal });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob || !blob.type.startsWith('image/')) return null;
+    const file = new File([blob], 'pasted-image.jpg', { type: blob.type || 'image/jpeg' });
+    return await compressImageFile(file, { maxWidth: 1024, quality: 0.8 });
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * 開啟「選擇網路圖片」彈窗（獨立疊層，可直接疊在編輯表單上方而不遺失輸入）
@@ -21,9 +77,6 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
   let activeController = null;
   let candidates = [];
   let selectedIdx = -1;
-
-  const googleConfig = store.getGoogleSearchConfig();
-  let googleOnly = googleConfig.configured; // 已設定 Google 時預設先只看 Google 圖片，結果更精準
 
   const overlay = document.createElement('div');
   overlay.className = 'modal-backdrop img-picker-overlay';
@@ -35,43 +88,170 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
         <button type="button" class="icon-btn" id="img-picker-close" aria-label="關閉視窗">${ICONS.close}</button>
       </div>
       <div class="modal-body">
+        <!-- Keyword Search Row -->
         <div class="img-picker-search-row">
-          <input type="text" id="img-picker-query" class="form-input" value="${escapeHtml(query)}" placeholder="輸入品牌或品名關鍵字" />
-          <button type="button" class="btn btn-primary btn-sm" id="img-picker-search-btn">搜尋</button>
+          <input type="text" id="img-picker-query" class="form-input" value="${escapeHtml(query)}" placeholder="輸入商品名稱或品牌關鍵字" />
+          <button type="button" class="btn btn-primary btn-sm" id="img-picker-search-btn">搜尋圖庫</button>
         </div>
-        ${
-          googleConfig.configured
-            ? `
-              <div class="img-picker-mode-row" role="tablist" aria-label="圖片來源模式">
-                <button type="button" class="badge ${googleOnly ? 'badge-sage' : 'badge-neutral'}" style="cursor:pointer;border:none;" data-picker-mode="google">
-                  🔍 僅 Google 圖片
+
+        <!-- Quick External Search + One-Tap Paste (Plan A) -->
+        <div class="img-picker-ext-box" aria-label="快速外部找圖與貼上圖片">
+          <div class="img-picker-ext-head">
+            <span>🚀 快速到台灣網購／Google 找圖</span>
+          </div>
+          <div class="img-picker-ext-chips">
+            ${EXTERNAL_SEARCH_PROVIDERS.map(
+              (p) => `
+                <button type="button" class="ext-search-chip" data-ext-provider="${p.id}">
+                  ${p.label}
                 </button>
-                <button type="button" class="badge ${!googleOnly ? 'badge-sage' : 'badge-neutral'}" style="cursor:pointer;border:none;" data-picker-mode="all">
-                  🌐 Google ＋ 開放圖庫
-                </button>
-              </div>
-            `
-            : `
-              <div class="img-picker-setup-tip">
-                <span>💡 尚未設定 Google 圖片搜尋，目前僅查開放圖庫。至「設定備份」填入 Google API Key 與 CX 即可直接顯示 Google 圖片（含台灣網購商品照）。</span>
-              </div>
-            `
-        }
+              `
+            ).join('')}
+          </div>
+          <p class="img-picker-ext-hint">
+            點上方平台找到正確商品照後，長按圖片選「<strong>複製圖片</strong>」或「<strong>複製圖片連結</strong>」，切回點下方按鈕即可自動壓縮存本機（離線不破圖）。
+          </p>
+          <div class="img-picker-paste-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="img-picker-paste-btn" style="flex:1;">
+              📋 貼上圖片／網址
+            </button>
+            <label class="btn btn-outline btn-sm" style="cursor:pointer;" title="從手機相簿選擇已存好的商品照">
+              ${ICONS.image} 相簿選圖
+              <input type="file" id="img-picker-file-input" accept="image/*" class="hidden" />
+            </label>
+          </div>
+          <div id="img-picker-manual-paste-box" class="img-picker-manual-paste hidden">
+            <div class="img-picker-search-row">
+              <input
+                type="text"
+                id="img-picker-manual-input"
+                class="form-input"
+                placeholder="在此長按「貼上」圖片或圖片網址（https://...）"
+              />
+              <button type="button" class="btn btn-secondary btn-sm" id="img-picker-manual-apply">套用</button>
+            </div>
+          </div>
+          <div id="img-picker-paste-status" class="form-hint"></div>
+        </div>
+
+        <!-- Open Library Candidates -->
         <div id="img-picker-status" class="img-picker-status"></div>
-        <div id="img-picker-grid" class="img-picker-grid" role="listbox" aria-label="網路圖片候選清單"></div>
+        <div id="img-picker-grid" class="img-picker-grid" role="listbox" aria-label="開放圖庫候選清單"></div>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-outline" style="flex:1;" id="img-picker-cancel">取消</button>
-        <button type="button" class="btn btn-primary" style="flex:2;" id="img-picker-confirm" disabled>套用已選圖片</button>
+        <button type="button" class="btn btn-primary" style="flex:2;" id="img-picker-confirm" disabled>套用已選圖庫圖片</button>
       </div>
     </div>
   `;
 
   document.body.appendChild(overlay);
 
+  const queryInput = overlay.querySelector('#img-picker-query');
+  const searchBtn = overlay.querySelector('#img-picker-search-btn');
+  const pasteBtn = overlay.querySelector('#img-picker-paste-btn');
+  const fileInput = overlay.querySelector('#img-picker-file-input');
+  const manualBox = overlay.querySelector('#img-picker-manual-paste-box');
+  const manualInput = overlay.querySelector('#img-picker-manual-input');
+  const manualApplyBtn = overlay.querySelector('#img-picker-manual-apply');
+  const pasteStatusEl = overlay.querySelector('#img-picker-paste-status');
+  const statusEl = overlay.querySelector('#img-picker-status');
+  const gridEl = overlay.querySelector('#img-picker-grid');
+  const cancelBtn = overlay.querySelector('#img-picker-cancel');
+  const confirmBtn = overlay.querySelector('#img-picker-confirm');
+
+  async function applyCompressedFile(file, sourceLabel = '本機壓縮圖片') {
+    pasteStatusEl.textContent = '⏳ 正在自動壓縮圖片（≤1024px）並存入本機…';
+    try {
+      const compressed = await compressImageFile(file, { maxWidth: 1024, quality: 0.8 });
+      if (typeof onSelect === 'function') {
+        onSelect(compressed.dataUrl, { source: `${sourceLabel}・${compressed.sizeKB} KB` });
+      }
+      modal.close();
+    } catch (err) {
+      pasteStatusEl.textContent = `圖片處理失敗：${err.message || '不支援的圖片格式'}`;
+      showToast(err.message || '圖片壓縮失敗', 'danger');
+    }
+  }
+
+  async function applyPastedUrlOrData(rawText) {
+    const candidateUrl = extractHttpUrl(rawText);
+    if (!candidateUrl) {
+      pasteStatusEl.textContent = '剪貼簿內沒有偵測到圖片或有效網址（請複製圖片或以 https:// 開頭的圖片連結）。';
+      manualBox.classList.remove('hidden');
+      manualInput.focus();
+      showToast('剪貼簿未偵測到圖片或網址', 'danger');
+      return;
+    }
+
+    if (candidateUrl.startsWith('data:image/')) {
+      if (typeof onSelect === 'function') {
+        onSelect(candidateUrl, { source: '本機貼上圖片' });
+      }
+      modal.close();
+      return;
+    }
+
+    pasteStatusEl.textContent = '⏳ 正在嘗試下載並壓縮圖片以支援離線顯示…';
+    const compressed = await tryFetchAndCompressUrl(candidateUrl);
+    if (compressed?.dataUrl) {
+      if (typeof onSelect === 'function') {
+        onSelect(compressed.dataUrl, { source: `貼上並離線壓縮・${compressed.sizeKB} KB` });
+      }
+      modal.close();
+      return;
+    }
+
+    // 網站阻擋 CORS fetch 時，改驗證 <img> 可直接載入後套用網址
+    pasteStatusEl.textContent = '⏳ 正在驗證圖片連結是否可正常顯示…';
+    const loadable = await verifyImageLoadable(candidateUrl, 5000);
+    if (loadable) {
+      if (typeof onSelect === 'function') {
+        onSelect(candidateUrl, { source: '貼上圖片連結' });
+      }
+      modal.close();
+    } else {
+      pasteStatusEl.textContent =
+        '此網址不是直接的圖片檔或網站禁止外連。建議長按商品照改選「複製圖片」或存到相簿後點「相簿選圖」。';
+      manualBox.classList.remove('hidden');
+      showToast('網址無法載入圖片，建議改「複製圖片」或「相簿選圖」', 'danger');
+    }
+  }
+
+  // Global paste listener while modal is open (supports Ctrl+V / Cmd+V / mobile paste into manual box)
+  const handleWindowPaste = async (e) => {
+    const dt = e.clipboardData;
+    if (!dt) return;
+
+    // 1. Check image files/items in clipboard event first
+    const items = Array.from(dt.items || []);
+    const imgItem = items.find((it) => it.type && it.type.startsWith('image/'));
+    if (imgItem) {
+      const file = imgItem.getAsFile();
+      if (file) {
+        e.preventDefault();
+        await applyCompressedFile(file, '剪貼簿圖片');
+        return;
+      }
+    }
+
+    // 2. If user pasted into the manual paste input, handle URL automatically
+    if (document.activeElement === manualInput) {
+      const text = dt.getData('text/plain');
+      if (extractHttpUrl(text)) {
+        e.preventDefault();
+        manualInput.value = text.trim();
+        await applyPastedUrlOrData(text);
+      }
+    }
+  };
+
+  window.addEventListener('paste', handleWindowPaste);
+
   const modal = {
     element: overlay,
     close: () => {
+      window.removeEventListener('paste', handleWindowPaste);
       if (activeController) {
         activeController.abort();
         activeController = null;
@@ -85,23 +265,115 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
     if (e.target === overlay) modal.close();
   });
 
-  const queryInput = modal.element.querySelector('#img-picker-query');
-  const searchBtn = modal.element.querySelector('#img-picker-search-btn');
-  const statusEl = modal.element.querySelector('#img-picker-status');
-  const gridEl = modal.element.querySelector('#img-picker-grid');
-  const cancelBtn = modal.element.querySelector('#img-picker-cancel');
-  const confirmBtn = modal.element.querySelector('#img-picker-confirm');
-
-  // Bind Google vs All mode switch when configured
-  modal.element.querySelectorAll('[data-picker-mode]').forEach((btn) => {
+  // External quick search buttons
+  overlay.querySelectorAll('[data-ext-provider]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      googleOnly = btn.dataset.pickerMode === 'google';
-      modal.element.querySelectorAll('[data-picker-mode]').forEach((b) => {
-        const active = (b.dataset.pickerMode === 'google') === googleOnly;
-        b.className = `badge ${active ? 'badge-sage' : 'badge-neutral'}`;
-      });
-      if (queryInput.value.trim()) runSearch();
+      const provider = EXTERNAL_SEARCH_PROVIDERS.find((p) => p.id === btn.dataset.extProvider);
+      if (!provider) return;
+      const q = (queryInput.value || query || '').trim();
+      if (!q) {
+        showToast('請先輸入商品名稱再開啟搜尋', 'danger');
+        queryInput.focus();
+        return;
+      }
+      const url = provider.buildUrl(q);
+      window.open(url, '_blank', 'noopener,noreferrer');
     });
+  });
+
+  function withTimeout(promise, ms = 1800) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('CLIPBOARD_TIMEOUT')), ms);
+      Promise.resolve(promise).then(
+        (val) => {
+          clearTimeout(timer);
+          resolve(val);
+        },
+        (err) => {
+          clearTimeout(timer);
+          reject(err);
+        }
+      );
+    });
+  }
+
+  // One-tap Clipboard Paste button
+  pasteBtn?.addEventListener('click', async () => {
+    const origText = pasteBtn.textContent;
+    pasteBtn.disabled = true;
+    pasteBtn.textContent = '⏳ 讀取剪貼簿…';
+    pasteStatusEl.textContent = '';
+
+    try {
+      // 1. Prefer reading binary image from clipboard (best for offline storage!)
+      if (navigator.clipboard && typeof navigator.clipboard.read === 'function') {
+        try {
+          const clipItems = await withTimeout(navigator.clipboard.read(), 1800);
+          for (const clipItem of clipItems) {
+            const imgType = clipItem.types.find((t) => t.startsWith('image/'));
+            if (imgType) {
+              const blob = await clipItem.getType(imgType);
+              const file = new File([blob], 'clipboard-image.png', { type: imgType });
+              await applyCompressedFile(file, '剪貼簿圖片');
+              return;
+            }
+          }
+        } catch {
+          // Fall through to readText or manual paste box
+        }
+      }
+
+      // 2. Fallback to reading text URL from clipboard
+      if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+        try {
+          const text = await withTimeout(navigator.clipboard.readText(), 1500);
+          if (text && text.trim()) {
+            await applyPastedUrlOrData(text);
+            return;
+          }
+        } catch {
+          // Permission denied, timed out, or unsupported -> reveal manual paste box
+        }
+      }
+
+      // 3. Reveal manual paste box for iOS Safari / restricted browsers
+      manualBox.classList.remove('hidden');
+      manualInput.focus();
+      pasteStatusEl.textContent = '請直接點擊上方輸入框並長按「貼上」圖片或圖片網址（支援直接貼上圖片自動壓縮）！';
+    } finally {
+      pasteBtn.disabled = false;
+      pasteBtn.textContent = origText;
+    }
+  });
+
+  // Manual paste apply button
+  manualApplyBtn?.addEventListener('click', async () => {
+    const val = (manualInput.value || '').trim();
+    if (!val) {
+      showToast('請先貼上圖片網址', 'danger');
+      manualInput.focus();
+      return;
+    }
+    manualApplyBtn.disabled = true;
+    try {
+      await applyPastedUrlOrData(val);
+    } finally {
+      manualApplyBtn.disabled = false;
+    }
+  });
+
+  manualInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      manualApplyBtn?.click();
+    }
+  });
+
+  // Local gallery file input fallback
+  fileInput?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await applyCompressedFile(file, '相簿圖片');
   });
 
   function updateSelectionUI() {
@@ -112,18 +384,14 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
       card.setAttribute('aria-selected', isSelected ? 'true' : 'false');
     });
     confirmBtn.disabled = selectedIdx < 0 || !candidates[selectedIdx];
-    confirmBtn.textContent = selectedIdx >= 0 && candidates[selectedIdx] ? '套用已選圖片' : '請點選圖片';
+    confirmBtn.textContent = selectedIdx >= 0 && candidates[selectedIdx] ? '套用已選圖庫圖片' : '請點選圖庫圖片';
   }
 
   function renderCandidates() {
     if (!candidates.length) {
       gridEl.innerHTML = `
         <div class="img-picker-empty">
-          找不到符合的圖片。${
-            googleConfig.configured
-              ? '可嘗試微調關鍵字，或切換為「Google ＋ 開放圖庫」重新搜尋。'
-              : '建議精簡為英文品牌名重搜，或至「設定備份」設定 Google 圖片搜尋金鑰。'
-          }
+          開放圖庫暫無符合的公開圖片。建議直接點上方「Google 圖片／momo／蝦皮」找圖後複製貼上！
         </div>
       `;
       selectedIdx = -1;
@@ -150,14 +418,13 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
             </div>
             <div class="img-picker-meta">
               <div class="img-picker-title" title="${safeTitle}">${safeTitle}</div>
-              <div class="img-picker-sub">${safeSource}${!item.isGoogle && pct > 0 ? `・符合度 ${pct}%` : ''}</div>
+              <div class="img-picker-sub">${safeSource}${pct > 0 ? `・符合度 ${pct}%` : ''}</div>
             </div>
           </button>
         `;
       })
       .join('');
 
-    // 隱藏載入失敗的圖片，若原選中圖載入失敗則自動改選下一張可用圖
     gridEl.querySelectorAll('.img-picker-card').forEach((card) => {
       const idx = Number(card.dataset.idx);
       const img = card.querySelector('img');
@@ -172,7 +439,7 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
           }
           const aliveCount = gridEl.querySelectorAll('.img-picker-card:not([data-broken="1"])').length;
           if (aliveCount === 0) {
-            statusEl.textContent = '候選圖片皆無法載入，請嘗試調整關鍵字重新搜尋。';
+            statusEl.textContent = '開放圖庫候選皆無法載入，建議使用上方台灣網購／Google 快搜並貼上圖片。';
           }
         });
       }
@@ -200,36 +467,20 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
 
     searchBtn.disabled = true;
     confirmBtn.disabled = true;
-    const modeLabel = googleConfig.configured
-      ? googleOnly
-        ? 'Google 圖片'
-        : 'Google 與開放圖庫'
-      : '開放圖庫';
-    statusEl.innerHTML = `<span class="img-picker-loading">🔍 正在搜尋 ${modeLabel}：「${escapeHtml(q)}」…</span>`;
+    statusEl.innerHTML = `<span class="img-picker-loading">🔍 正在搜尋開放圖庫：「${escapeHtml(q)}」…</span>`;
     gridEl.innerHTML = '';
 
     try {
-      const results = await searchProductImageCandidates(q, {
-        signal,
-        limit: 18,
-        sequential: false,
-        googleConfig: googleConfig.configured ? googleConfig : null,
-        googleOnly: googleConfig.configured && googleOnly
-      });
+      const results = await searchProductImageCandidates(q, { signal, limit: 12, sequential: false });
       if (signal.aborted) return;
       candidates = results;
-      if (results.length) {
-        const googleCount = results.filter((r) => r.isGoogle).length;
-        statusEl.textContent = googleCount
-          ? `找到 ${results.length} 張候選圖片（含 ${googleCount} 張 Google 圖片，已自動預選最佳結果）`
-          : `找到 ${results.length} 張候選圖片（已依品名相關度排序，請點選確認）`;
-      } else {
-        statusEl.textContent = `查無「${q}」的圖片結果`;
-      }
+      statusEl.textContent = results.length
+        ? `開放圖庫找到 ${results.length} 張候選圖（若不符可直接用上方快搜＋貼上）`
+        : `開放圖庫查無「${q}」，建議點上方平台找圖後一鍵貼上`;
       renderCandidates();
     } catch (err) {
       if (err?.name === 'AbortError' || signal.aborted) return;
-      statusEl.textContent = '搜尋時發生網路錯誤，請稍後再試或改用本機上傳。';
+      statusEl.textContent = '開放圖庫暫時無法連線，您仍可使用上方快搜與貼上圖片功能。';
     } finally {
       searchBtn.disabled = false;
     }
@@ -247,7 +498,6 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
     const picked = candidates[selectedIdx];
     if (!picked) return;
     if (typeof onSelect === 'function') {
-      // 優先使用原圖 link，若選中卡片已確認可載入則套用
       onSelect(picked.url, { source: picked.source, title: picked.title });
     }
     modal.close();
@@ -256,7 +506,7 @@ export function openWebImagePicker({ query = '', title = '選擇網路圖片', o
   if (query.trim()) {
     runSearch();
   } else {
-    statusEl.textContent = '請輸入商品名稱或品牌後點擊「搜尋」。';
+    statusEl.textContent = '請輸入商品名稱，或點上方按鈕貼上圖片／從相簿選取。';
     setTimeout(() => queryInput.focus(), 80);
   }
 }

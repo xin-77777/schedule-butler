@@ -1,5 +1,5 @@
 const CACHE_VERSION = 'v1.2.0';
-const CACHE_NAME = `schedule-butler-${CACHE_VERSION}-b5`;
+const CACHE_NAME = `schedule-butler-${CACHE_VERSION}-b6`;
 
 const CORE_ASSETS = [
   './',
